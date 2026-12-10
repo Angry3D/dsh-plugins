@@ -1,0 +1,24 @@
+- insert:
+    - id: mastergo-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: mastergo
+        transport: stdio
+        # Resolve ${credential:...} below through the credentials provider and
+        # redact every resolved value from diagnostics. The token itself lives
+        # in ~/.dsh/.credentials.yaml (0600, outside this repository); a
+        # missing value parks the server in `waiting-credentials` instead of
+        # failing startup, and updating the stored value reconnects it.
+        expandTemplates: true
+        command: npx
+        args:
+          - '-y'
+          - '@mastergo/magic-mcp@0.2.26'
+          - '--no-prefix'
+        env:
+          API_BASE_URL: 'https://mastergo.com'
+          MG_MCP_TOKEN: '${credential:MG_MCP_TOKEN}'
+        failOnStartupError: true
+        startupTimeoutMs: 120000
+        toolCallTimeoutMs: 180000
+        maxInstructionBytes: 65536

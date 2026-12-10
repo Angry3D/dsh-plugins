@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MasterGo 设计稿连接",
+    "description": "接入 MasterGo 的 MCP 服务，让 agent 直接读取设计稿图层、拉取 DSL、渲染图层并获取切图资源。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

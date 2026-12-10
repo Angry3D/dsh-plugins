@@ -1,0 +1,30 @@
+{
+  "name": "@local/dsh-trellis-workflow-state",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Provides per-turn Trellis workflow snapshots and structured role dispatch in DeepSeek Harness sessions.",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "icon.svg",
+    "roles",
+    "docs",
+    "locale"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.2.2-rc.5"
+  }
+}

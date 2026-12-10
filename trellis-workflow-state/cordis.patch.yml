@@ -1,0 +1,12 @@
+- insert:
+    - id: trellis-workflow-state
+      name: '@local/dsh-trellis-workflow-state'
+      config:
+        # Cap the rendered workflow-state runtime context.
+        maxChars: 4000
+        # Set to false to disable Trellis workflow context and dispatch without uninstalling.
+        enabled: true
+        # Enable role briefings for Trellis children explicitly started by trellis_dispatch.
+        briefDispatchedRoles: true
+        # Target budget; core role rules and task path are kept, whole manifest rows may be omitted.
+        roleBudgetChars: 12000

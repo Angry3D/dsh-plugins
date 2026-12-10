@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MasterGo design bridge",
+    "description": "Connects MasterGo's MCP server so the agent can read design layers, fetch design DSL, render layers, and pull exported assets.",
+    "detail": "docs/DETAIL.md"
+  }
+}

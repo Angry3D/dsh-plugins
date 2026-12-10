@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# 打包产物
+*.tgz
+*.tar.gz
+
+# 依赖（当前三个包都是零依赖，防止以后引入）
+node_modules/

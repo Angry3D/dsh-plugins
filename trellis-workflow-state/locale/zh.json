@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Trellis 工作流状态",
+    "description": "在已为 dsh 初始化的 Trellis 工程中提供每轮工作流状态快照，并结构化派发 implement/check/research 子任务。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

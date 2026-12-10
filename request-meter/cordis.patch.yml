@@ -1,0 +1,3 @@
+- insert:
+    - id: request-meter
+      name: '@local/dsh-request-meter'

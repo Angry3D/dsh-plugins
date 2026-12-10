@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Request readings",
+    "description": "Shows model requests' first-chunk latency, total time and retry state below the composer. When idle, shows the median first chunk of loaded records; click for the last ten requests and their output speed. Makes no extra model calls or session-log writes, and rebuilds from session records after a reload.",
+    "detail": "docs/DETAIL.md"
+  }
+}
