@@ -4,7 +4,7 @@
  *
  * Run with: node test/reading.test.mjs
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const code = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -19,14 +19,6 @@ function createElement(type, props, ...kids) { return { type, props, kids } }
 
 function fakeRequire(name) {
   if (name === 'react-dom') return { createPortal: (node) => node }
-  if (name === '@deepseek-ai/dsh-client-ui-primitives') {
-    return {
-      Tooltip: function Tooltip() { return null },
-      IconClockOutlineRegular: function Clock() { return null },
-      IconQuestionOutlineRegular: function Question() { return null },
-      useDismissOnOutsidePointer() {},
-    }
-  }
   if (name === 'react') {
     return {
       createElement,
@@ -218,6 +210,11 @@ assert.equal(registration.options.id, 'request-meter')
 
 assert.equal(registered.id, '@local/dsh-request-meter')
 assert.equal(registration.options.locale, 'request-meter')
+// A Harness Client package changes without notice, and a throwing import blanks
+// the whole slot entry. The dock primitives are reimplemented in this file, so no
+// Harness package may be required at runtime.
+assert.ok(!code.includes('@deepseek-ai/'), 'the Client half requires no Harness package')
+assert.ok(!code.includes('dsh-client-ui-primitives'), 'the dock primitives are local, not imported')
 assert.deepEqual(Object.keys(runtimeDictionary).sort(), ['en', 'zh'])
 const dictionaryKeys = Object.keys(runtimeDictionary.zh).sort()
 assert.deepEqual(Object.keys(runtimeDictionary.en).sort(), dictionaryKeys, 'both locales cover every runtime key')
@@ -240,7 +237,21 @@ for (const [language, title] of [['zh', '请求读数'], ['en', 'Request reading
   assert.equal(meta.title, title)
   assert.ok(meta.description.length > 0)
   assert.ok(manifest.files.includes('locale') && manifest.files.includes('docs'))
-  assert.ok(readFileSync(new URL(`../${meta.detail}`, import.meta.url), 'utf8').startsWith(`# ${title}\n`))
+  // The market renders this document as Markdown under the description, so it
+  // opens with the feature image and then explains usage and limits itself.
+  const detail = readFileSync(new URL(`../${meta.detail}`, import.meta.url), 'utf8').trim()
+  const firstLine = detail.split('\n', 1)[0]
+  const image = /^!\[([^\]]+)\]\((preview\.png)\)$/.exec(firstLine)
+  assert.ok(image !== null, `${meta.detail} opens with the feature image`)
+  assert.ok(image[1].length >= 20, `${meta.detail} has meaningful alternative text`)
+  assert.ok(detail.split('\n').length > 20, `${meta.detail} carries its own usage text, not only an image`)
+  assert.ok(/^## /m.test(detail), `${meta.detail} is structured with headings`)
+  const preview = readFileSync(new URL('../docs/preview.png', import.meta.url))
+  assert.equal(preview.subarray(1, 4).toString(), 'PNG', 'the preview is a PNG')
+  assert.ok(preview.length < 5 * 1024 * 1024, 'the preview stays inside the detail-image limit')
+  // Nothing else may sit in docs/: a working screenshot would be published too.
+  const docFiles = readdirSync(new URL('../docs', import.meta.url)).sort()
+  assert.deepEqual(docFiles, ['DETAIL.md', 'DETAIL.zh.md', 'preview.png'], 'docs/ holds only the two documents and their image')
 }
 const DICTIONARY_ZH = runtimeDictionary.zh
 const t = (key) => DICTIONARY_ZH[key]
@@ -317,6 +328,12 @@ assert.equal(copy({ visible: true, phase: 'waiting', firstMs: null, totalMs: 140
 assert.equal(copy({ visible: true, phase: 'retry', firstMs: null, totalMs: 5200, history: [], stats: null }), '重试中 5.2秒')
 assert.equal(copy({ visible: true, phase: 'streaming', firstMs: 800, totalMs: 3400, history: [], stats: null }), '首字 0.8秒 · 总 3.4秒')
 assert.equal(copy({ visible: true, phase: 'done', firstMs: 800, totalMs: 5000, history: [], stats: null }), '首字 0.8秒 · 总 5.0秒')
+// Rounding happens before the form is chosen: a figure that rounds up to a whole
+// minute must read as one, not as "60秒"; one that rounds up to ten seconds must
+// drop the tenth, not say "10.0秒" beside rows that say "10秒".
+assert.equal(copy({ visible: true, phase: 'waiting', firstMs: null, totalMs: 59960, history: [], stats: null }), '请求中 1分00秒')
+assert.equal(copy({ visible: true, phase: 'waiting', firstMs: null, totalMs: 60000, history: [], stats: null }), '请求中 1分00秒')
+assert.equal(copy({ visible: true, phase: 'waiting', firstMs: null, totalMs: 9960, history: [], stats: null }), '请求中 10秒')
 // A request that produced no first chunk reports the total alone.
 assert.equal(copy({ visible: true, phase: 'done', firstMs: null, totalMs: 2000, history: [], stats: null }), '总 2.0秒')
 // The session summary speaks plainly: the median first chunk of this session.

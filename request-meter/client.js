@@ -18,27 +18,11 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const ReactDOM = require('react-dom')
-    // The same primitive kit the host's own dock pills use: their tooltip and
-    // their outside-pointer dismissal, so hover and click behave identically.
-    let primitives = {}
-    try {
-      primitives = require('@deepseek-ai/dsh-client-ui-primitives') ?? {}
-    } catch {
-      primitives = {}
-    }
     const h = React.createElement
-    const Tooltip = typeof primitives.Tooltip === 'function' ? primitives.Tooltip : null
-    const ClockIcon = typeof primitives.IconClockOutlineRegular === 'function' ? primitives.IconClockOutlineRegular : null
-    const QuestionIcon = typeof primitives.IconQuestionOutlineRegular === 'function'
-      ? primitives.IconQuestionOutlineRegular
-      : null
-    const kitDismiss = typeof primitives.useDismissOnOutsidePointer === 'function'
-      ? primitives.useDismissOnOutsidePointer
-      : null
-    /** Outside-pointer dismissal; a no-op hook keeps the call order fixed. */
-    const useDismissOnOutsidePointer = kitDismiss === null ? function useNoDismissal() {} : kitDismiss
 
     const NS = 'request-meter'
+    /** Hover delay before a tooltip appears, matching the host's dock pills. */
+    const TOOLTIP_DELAY_MS = 200
     /** How long a finished reading stays readable before the summary returns. */
     const HOLD_MS = 3000
     /** Repaint cadence while a request is in flight. */
@@ -49,6 +33,8 @@ window.__ModuleLoader__.load({
     const LATE_MS = 20000
     /** Remembered requests, newest first. */
     const HISTORY_LIMIT = 10
+    /** Session reading sources kept alive for reuse; the rest are re-derived on demand. */
+    const SOURCE_CACHE_LIMIT = 32
     /**
      * Above this the quotient is not a generation speed at all: the answer
      * reached the Client in one piece, so the decode window is a millisecond or
@@ -153,6 +139,102 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Close a popup when a pointer goes down outside it.
+     *
+     * This is the one behaviour borrowed from the host's dock pills, reimplemented
+     * rather than required: a Harness Client package changes without notice, and a
+     * throwing import blanks the slot entry. Both refs are checked, because the
+     * dialog is portalled away from the pill that opened it.
+     */
+    function useDismissOnOutsidePointer(rootRef, panelRef, active, setOpen) {
+      React.useEffect(() => {
+        if (!active) return undefined
+        const onDown = (event) => {
+          const target = event.target
+          if (panelRef.current !== null && panelRef.current.contains(target)) return
+          if (rootRef.current !== null && rootRef.current.contains(target)) return
+          setOpen(false)
+        }
+        document.addEventListener('pointerdown', onDown, true)
+        return () => { document.removeEventListener('pointerdown', onDown, true) }
+      }, [active, rootRef, panelRef, setOpen])
+    }
+
+    /**
+     * A one-line explanation above its anchor: appears after a short hover or
+     * focus delay, and disappears when either ends.
+     *
+     * @param props - `label`, the text to show; `disabled`, which suppresses it
+     *   while another surface is already explaining the same thing.
+     */
+    function Tooltip({ label, disabled, children }) {
+      const anchorRef = React.useRef(null)
+      const timerRef = React.useRef(null)
+      const [at, setAt] = React.useState(null)
+
+      const cancel = () => {
+        if (timerRef.current === null) return
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      const hide = () => {
+        cancel()
+        setAt(null)
+      }
+      const show = () => {
+        if (disabled) return
+        cancel()
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null
+          const rect = anchorRef.current === null ? null : anchorRef.current.getBoundingClientRect()
+          if (rect === null) return
+          // Centred over the anchor, then pulled inside the viewport so a pill at
+          // the right edge cannot push its own tooltip off-screen.
+          const half = 90
+          setAt({
+            left: Math.round(Math.min(Math.max(rect.left + rect.width / 2, half + 8), window.innerWidth - half - 8)),
+            top: Math.round(rect.top - 6),
+          })
+        }, TOOLTIP_DELAY_MS)
+      }
+      React.useEffect(() => cancel, [])
+      // Opening the dialog supersedes the explanation it was about to give.
+      React.useEffect(() => {
+        if (disabled) hide()
+      }, [disabled])
+
+      return h(React.Fragment, null,
+        h('span', {
+          ref: anchorRef,
+          className: 'request-meter__tipAnchor',
+          onMouseEnter: show,
+          onMouseLeave: hide,
+          onFocus: show,
+          onBlur: hide,
+        }, children),
+        at === null ? null : ReactDOM.createPortal(h('div', {
+          role: 'tooltip',
+          className: 'request-meter__tip',
+          style: { left: `${at.left}px`, top: `${at.top}px` },
+        }, label), document.body))
+    }
+
+    /** The panel's heading glyph: a small clock, drawn here rather than imported. */
+    function ClockIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true, fill: 'none' },
+        h('circle', { cx: 8, cy: 8, r: 6.2, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'M8 4.7V8l2.2 1.4', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    /** The panel's standing legend glyph. */
+    function QuestionIcon() {
+      return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true, fill: 'none' },
+        h('circle', { cx: 8, cy: 8, r: 6.2, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'M6.3 6.1a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.8.7-.8 1.25v.3', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('circle', { cx: 8, cy: 11.7, r: 0.8, fill: 'currentColor' }))
+    }
+
+    /**
      * Whether one stream chunk is the model's first output token.
      * Mirrors the Host's own latency predicate so both sides agree.
      */
@@ -245,13 +327,14 @@ window.__ModuleLoader__.load({
     function formatDuration(ms, unitSecond, unitMinute) {
       const clamped = Math.max(0, ms === null || ms === undefined ? 0 : ms)
       const seconds = clamped / 1000
-      if (clamped < 60000) {
-        const text = seconds >= 10 ? String(Math.round(seconds)) : seconds.toFixed(1)
-        return text + unitSecond
-      }
-      const total = Math.floor(seconds)
-      const minutes = Math.floor(total / 60)
-      return minutes + unitMinute + String(total % 60).padStart(2, '0') + unitSecond
+      // Round before choosing the form, not after: 59.96s rounded to "60s" would
+      // print a figure the minute form exists to avoid, and 9.96s would print
+      // "10.0s" beside rows that say "10s".
+      const tenth = Math.round(seconds * 10) / 10
+      if (tenth < 10) return tenth.toFixed(1) + unitSecond
+      const whole = Math.round(seconds)
+      if (whole < 60) return String(whole) + unitSecond
+      return Math.floor(whole / 60) + unitMinute + String(whole % 60).padStart(2, '0') + unitSecond
     }
 
     /** The list reads in the table's own register: English units, like `tps`. */
@@ -656,6 +739,11 @@ window.__ModuleLoader__.load({
 
     /**
      * Resolve (and cache) the reading source for one Session generation.
+     *
+     * A source subscribes to its Session only while something reads it, so the
+     * cache is a convenience rather than an owner: it keeps the snapshot alive
+     * across re-renders and drops the least recently read Session beyond the cap,
+     * so a long run over many Sessions cannot grow it without bound.
      */
     function readingSources(ctx) {
       const cache = new Map()
@@ -663,9 +751,16 @@ window.__ModuleLoader__.load({
         const binding = ctx.sessions.binding(sessionId)
         if (binding === undefined) return DEAD_SOURCE
         const cached = cache.get(sessionId)
-        if (cached !== undefined && cached.binding === binding) return cached.source
+        if (cached !== undefined && cached.binding === binding) {
+          // Re-insert to mark it as most recently used.
+          cache.delete(sessionId)
+          cache.set(sessionId, cached)
+          return cached.source
+        }
         const source = createReadingSource(binding)
+        cache.delete(sessionId)
         cache.set(sessionId, { binding, source })
+        while (cache.size > SOURCE_CACHE_LIMIT) cache.delete(cache.keys().next().value)
         return source
       }
     }
@@ -721,24 +816,12 @@ window.__ModuleLoader__.load({
       const rootRef = React.useRef(null)
       const panelRef = React.useRef(null)
 
-      useDismissOnOutsidePointer(rootRef, open && visible, setOpen, panelRef)
+      useDismissOnOutsidePointer(rootRef, panelRef, open && visible, setOpen)
       React.useEffect(() => {
         if (!open) return undefined
         const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
         document.addEventListener('keydown', onKey)
         return () => { document.removeEventListener('keydown', onKey) }
-      }, [open])
-      // A Host without the kit hook still closes on an outside pointer.
-      React.useEffect(() => {
-        if (kitDismiss !== null || !open) return undefined
-        const onDown = (event) => {
-          const target = event.target
-          if (panelRef.current !== null && panelRef.current.contains(target)) return
-          if (rootRef.current !== null && rootRef.current.contains(target)) return
-          setOpen(false)
-        }
-        document.addEventListener('pointerdown', onDown, true)
-        return () => { document.removeEventListener('pointerdown', onDown, true) }
       }, [open])
       React.useEffect(() => {
         if (!visible && open) setOpen(false)
@@ -821,12 +904,9 @@ window.__ModuleLoader__.load({
 
       // Only the idle summary explains itself on hover; during a request the pill
       // already says everything, and a tooltip would chase the ticking numbers.
-      const body = summary && medianText !== null && Tooltip !== null
+      const body = summary && medianText !== null
         ? h(Tooltip, {
           label: fill(t('hintSummary'), { count: stats.count, value: medianText }),
-          side: 'top',
-          delayMs: 200,
-          portal: true,
           disabled: open,
         }, pill)
         : pill
@@ -908,23 +988,18 @@ window.__ModuleLoader__.load({
         setOpen(true)
       }
 
-      const CLOCK = ClockIcon === null ? null : h(ClockIcon, { key: 'icon' })
+      const CLOCK = h(ClockIcon, { key: 'icon' })
 
       // Standing legend for the one thing in the list that needs explaining: the
       // dash a request gets when its speed cannot be measured.
       const HINT = t('tpsHint')
-      const hintMark = QuestionIcon === null
-        ? null
-        : h('span', {
-          key: 'hint',
-          className: 'request-meter__hint',
-          role: 'img',
-          'aria-label': HINT,
-          tabIndex: 0,
-        }, h(QuestionIcon))
-      const hint = hintMark === null || Tooltip === null
-        ? hintMark
-        : h(Tooltip, { label: HINT, side: 'top', delayMs: 200, portal: true }, hintMark)
+      const hint = h(Tooltip, { label: HINT }, h('span', {
+        key: 'hint',
+        className: 'request-meter__hint',
+        role: 'img',
+        'aria-label': HINT,
+        tabIndex: 0,
+      }, h(QuestionIcon)))
 
       const panel = open && visible && placement !== null
         ? ReactDOM.createPortal(h('div', {
@@ -938,7 +1013,7 @@ window.__ModuleLoader__.load({
             // The heading names the list only. The session median lives in the
             // pill and its tooltip, where the words that explain it live too.
             h('span', { key: 'label', className: 'request-meter__titleLabel' },
-              CLOCK === null ? fill(t('panelTitle'), { count: history.length }) : [CLOCK, fill(t('panelTitle'), { count: history.length })]),
+              [CLOCK, fill(t('panelTitle'), { count: history.length })]),
             hint,
           ]),
           h('div', { key: 'rule', className: 'request-meter__titleRule', 'aria-hidden': true }),
@@ -1010,6 +1085,24 @@ window.__ModuleLoader__.load({
 }
 @media (prefers-reduced-motion: reduce) {
   .request-meter__dot--active { animation: none; }
+}
+/* The hover explanation. Portalled to the body, so it is positioned against the
+   viewport and cannot be clipped by the dock's own overflow. */
+.request-meter__tipAnchor { display: inline-flex; }
+.request-meter__tip {
+  position: fixed;
+  z-index: 1200;
+  transform: translate(-50%, -100%);
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 5px 9px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-elevation-prominent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
 }
 .request-meter__panel {
   position: fixed;
@@ -1084,7 +1177,6 @@ window.__ModuleLoader__.load({
 .request-meter__cell { text-align: right; }
 .request-meter__head .request-meter__cell { color: var(--dsw-alias-label-tertiary); }
 .request-meter__time { color: var(--dsw-alias-label-tertiary); }
-.request-meter__unmeasured { color: var(--dsw-alias-label-tertiary); }
 .request-meter__empty { color: var(--dsw-alias-label-tertiary); }
 `.trim()
 

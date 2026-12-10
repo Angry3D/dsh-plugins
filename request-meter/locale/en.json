@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Request readings",
-    "description": "Shows model requests' first-chunk latency, total time and retry state below the composer. When idle, shows the median first chunk of loaded records; click for the last ten requests and their output speed. Makes no extra model calls or session-log writes, and rebuilds from session records after a reload.",
+    "description": "A pill under the composer reports how quickly each model request starts: first-chunk latency and total time for the running request, and the median first chunk of the loaded session when idle. Click it for the last ten requests with their output speed. Figures are folded from the session event window, so no extra model call is made and nothing is written to the session log. Only the loaded part of a session is measured, and the pill hides itself until a request produces a reading.",
     "detail": "docs/DETAIL.md"
   }
 }

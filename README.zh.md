@@ -13,7 +13,7 @@
 | 包 | 默认 | 作用 | 文档 |
 |---|---|---|---|
 | [`session-manager`](session-manager/) | 开 | 设置页：按名称和工作空间筛选全部会话，批量归档、恢复、永久删除已归档会话；会话行菜单里也有一项删除入口 | [EN](session-manager/docs/DETAIL.md) · [中文](session-manager/docs/DETAIL.zh.md) |
-| [`request-meter`](request-meter/) | 开 | 输入框下方的小胶囊：显示当前模型请求的首字耗时和总用时，空闲时显示中位首字，点开可看最近十次请求及输出速度 | [EN](request-meter/docs/DETAIL.md) · [中文](request-meter/docs/DETAIL.zh.md) |
+| [`request-meter`](request-meter/) | 开 | 输入框下方的小胶囊：显示当前模型请求的首字耗时和总用时，空闲时显示中位首字，点开可看最近十次请求及输出速度 | [README](request-meter/README.md) |
 | [`trellis-workflow-state`](trellis-workflow-state/) | 开 | 在 `trellis init --dsh` 初始化的工程里，为每轮对话注入 Trellis 工作流状态，并提供 `trellis_dispatch` 角色派发 | [EN](trellis-workflow-state/docs/DETAIL.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
 | [`mastergo-mcp`](mastergo-mcp/) | 关 | 接入 MasterGo 设计稿的 MCP 服务，访问令牌从凭据存储读取 | [EN](mastergo-mcp/docs/DETAIL.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 
@@ -110,4 +110,4 @@ git tag dsh-session-manager@0.2.0
 
 ## 许可证
 
-目前尚未选定许可证，因此保留所有权利。在接受外部贡献之前会补充许可证。
+MIT，见 [LICENSE](LICENSE)。

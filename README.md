@@ -14,7 +14,7 @@ reloads.
 | Package | Default | What it does | Docs |
 |---|---|---|---|
 | [`session-manager`](session-manager/) | on | Settings page to filter, archive, restore, and permanently delete archived Sessions; also a delete entry in the Session row menu | [EN](session-manager/docs/DETAIL.md) · [中文](session-manager/docs/DETAIL.zh.md) |
-| [`request-meter`](request-meter/) | on | A pill under the composer: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with output speed on click | [EN](request-meter/docs/DETAIL.md) · [中文](request-meter/docs/DETAIL.zh.md) |
+| [`request-meter`](request-meter/) | on | A pill under the composer: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with output speed on click | [README](request-meter/README.md) |
 | [`trellis-workflow-state`](trellis-workflow-state/) | on | Per-turn Trellis workflow snapshots and `trellis_dispatch` role dispatch inside projects initialized with `trellis init --dsh` | [EN](trellis-workflow-state/docs/DETAIL.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
 | [`mastergo-mcp`](mastergo-mcp/) | off | Connects MasterGo's design MCP server; the access token is read from the credential store | [EN](mastergo-mcp/docs/DETAIL.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 
@@ -123,5 +123,4 @@ No credential belongs in this repository. `mastergo-mcp` reads its token through
 
 ## License
 
-No license has been chosen yet, so all rights are reserved. A license will be
-added before the repository accepts outside contributions.
+MIT, see [LICENSE](LICENSE).
