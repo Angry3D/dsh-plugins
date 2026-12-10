@@ -489,7 +489,11 @@ for (let index = 0; index < 8; index += 1) {
   flow.settle(settlement(10 + index, 1, start, 1000, 5000), `b${index}`)
 }
 assert.equal(flowView.history.length, 10)
-assert.equal(flowView.stats.count, 12)
+// The summary is folded from the same ten rows: the two oldest requests (1.5s and
+// 1.0s from the first four) are outside the window, so they no longer weigh on the
+// median. The 1.2s and 0.9s rows still count while they stay on screen.
+assert.equal(flowView.stats.count, 10)
+assert.equal(flowView.stats.medianMs, 1000)
 
 // The dialog lays the history out as a four-column table under the host's skin:
 const flowDialog = panelOf(render(flowView))
@@ -768,7 +772,9 @@ function openSession(source, id) {
 }
 
 // 3. Loading an older page prepends entries; the newest ten rows must not change,
-//    and the summary must count what is now loaded.
+//    and the summary follows those rows rather than the journal. While the window
+//    is still short the older page joins the sample, which is why the median moves
+//    here — once ten rows are on screen it cannot.
 {
   const source = makeSource()
   const t = Date.now() - 60000
@@ -782,7 +788,8 @@ function openSession(source, id) {
 
   source.prepend(requestEvents(1, 1, t, 3000, 500, 60))
   assert.deepEqual(session.view().history.map(row => row.totalMs), [4000, 3000], 'older rows appear behind')
-  assert.equal(session.view().stats.count, 2, 'the summary covers the loaded window')
+  assert.equal(session.view().stats.count, 2, 'the summary follows the rows on screen')
+  assert.equal(session.view().stats.medianMs, 500, 'a short window takes the older page into the sample')
   session.stop()
 }
 
@@ -970,10 +977,77 @@ function openSession(source, id) {
   }
 }
 
+// 9. The summary is the ten rows on screen, not the session behind them. A run of
+//    fast requests older than the window used to drag the pill down to 3.8s while
+//    the dialog listed readings between 12s and 38s, and nobody could reconcile
+//    the two figures by eye.
+{
+  // Built before subscribing: a replayed window must not be read as "now", or the
+  // hold would keep the reading in `done` and hide the summary under test.
+  const base = Date.now() - 5000000
+  const entries = []
+  const request = (turn, firstMs, totalMs) => {
+    entries.push(...requestEvents(turn, 1, base + turn * 30000, totalMs, firstMs, 100))
+  }
+  // Twenty-one fast requests behind the window, then the ten the screenshot
+  // listed: 12s to 38s, with 22s and 23s in the middle of the sample.
+  for (let index = 0; index < 21; index += 1) request(100 + index, 3800, 9000)
+  const slow = [12000, 15000, 16000, 21000, 22000, 23000, 25000, 26000, 30000, 38000]
+  slow.forEach((firstMs, index) => request(121 + index, firstMs, firstMs + 6000))
+
+  const source = makeSource(entries)
+  const session = openSession(source, 'session-window-median')
+  try {
+    const view = session.view()
+    assert.equal(view.history.length, 10)
+    assert.deepEqual(view.history.map(row => row.firstMs), [...slow].reverse(), 'newest row first')
+    assert.equal(view.stats.count, 10, 'the summary covers exactly the rows on screen')
+    assert.equal(view.stats.medianMs, 22500, 'the older fast requests are outside the sample')
+    assert.equal(copy(view), '中位首字 23秒')
+    assert.equal(tooltipOf(view), '最近 10 次请求，中位首字 23秒')
+
+    // Loading earlier history cannot move it: a full window already is the sample.
+    for (let index = 0; index < 5; index += 1) {
+      source.prepend(requestEvents(1 + index, 1, base - (index + 1) * 30000, 9000, 3800, 100))
+    }
+    assert.equal(session.view().phase, 'summary', 'an older page does not reopen the reading')
+    assert.equal(session.view().stats.medianMs, 22500, 'an older page leaves the window alone')
+    assert.equal(session.view().stats.count, 10)
+  } finally {
+    session.stop()
+  }
+}
+
+// 10. A row whose first chunk was never measured is a missing sample, not a fast
+//     one: dropped from the median rather than counted as zero.
+{
+  const t = Date.now() - 180000
+  const completed = (turn, firstMs) => {
+    const start = t + turn * 10000
+    if (firstMs !== null) return requestEvents(turn, 1, start, 7000, firstMs, 100)
+    return [
+      entry('step/start', start, { turn, step: 1 }),
+      entry('assistant/message', start + 5000, {
+        turn, step: 1, message: { content: [] }, stream: [], usage: { outputTokens: 10 },
+      }),
+    ]
+  }
+  const source = makeSource([...completed(1, 800), ...completed(2, null), ...completed(3, 1200)])
+  const session = openSession(source, 'session-window-dash')
+  try {
+    const view = session.view()
+    assert.deepEqual(view.history.map(row => row.firstMs), [1200, null, 800], 'the dash keeps its slot')
+    assert.equal(view.stats.count, 3)
+    assert.equal(view.stats.medianMs, 1000, 'a dash is skipped, so 800 and 1200 still split the median')
+  } finally {
+    session.stop()
+  }
+}
+
 // ---- both locales, including accessible names and the recent panel --------
 {
   const base = { visible: true, firstMs: null, totalMs: null, stats: null, history: [] }
-  const summary = { ...base, phase: 'summary', stats: { count: 12, medianMs: 1100 } }
+  const summary = { ...base, phase: 'summary', stats: { count: 10, medianMs: 1100 } }
   const now = Date.now()
   for (const language of ['zh', 'en']) {
     const dictionary = runtimeDictionary[language]
@@ -987,7 +1061,7 @@ function openSession(source, id) {
     assert.equal(name(summary), `${dictionary.median} 1.1${second}`)
     const empty = render(summary, dictionary)
     assert.equal(textOf(collect(empty, node => node.props?.className === 'request-meter__empty')[0]), dictionary.panelEmpty)
-    assert.ok(collect(empty, node => node.props?.label === dictionary.hintSummary.replace('{count}', '12').replace('{value}', `1.1${second}`)).length > 0)
+    assert.ok(collect(empty, node => node.props?.label === dictionary.hintSummary.replace('{count}', '10').replace('{value}', `1.1${second}`)).length > 0)
     const populated = render({ ...summary, history: [
       { firstMs: 800, totalMs: 5000, tokens: 200, at: now - 45 * 60000 },
       { firstMs: null, totalMs: 2000, tokens: null, at: now - 2 * 3600000 },

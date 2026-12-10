@@ -532,11 +532,17 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The list and the summary, over every completed row of the window.
+       * The list and the summary, over the same ten requests.
        *
-       * Only loaded events contribute; loading earlier history expands the
-       * sample. The median uses completed rows with measured first chunks,
-       * rather than claiming to summarize the whole session.
+       * One sample, one window: the median covers exactly the rows the dialog
+       * lists. Summarizing the whole loaded session instead let "median first
+       * 3.8s" sit under a list that read 12–38s, because the fast requests were
+       * all older than the ten on screen and could not be checked by eye. A
+       * measured-window median also stops moving when earlier history loads,
+       * since a full ten-row window no longer changes.
+       *
+       * Rows whose first chunk was never measured are skipped rather than
+       * counted as zero: a failed request is a missing sample, not a fast one.
        */
       function ledgerOf(completed) {
         // A fold rebuilds every row, but only the ones it actually changed are new
@@ -550,6 +556,7 @@ window.__ModuleLoader__.load({
         for (let index = completed.length - 1; index >= 0 && history.length < HISTORY_LIMIT; index -= 1) {
           const row = completed[index]
           const first = row.first === null ? null : Math.max(0, row.first - row.start)
+          if (first !== null) firsts.push(first)
           history.push({
             firstMs: roundTenth(first),
             totalMs: roundTenth(Math.max(0, row.end - row.start)),
@@ -559,16 +566,19 @@ window.__ModuleLoader__.load({
             at: row.end + skew,
           })
         }
-        for (const row of completed) {
-          if (row.first !== null) firsts.push(Math.max(0, row.first - row.start))
-        }
         const median = medianOf(firsts)
         return {
           completed,
           history,
-          stats: completed.length === 0
+          stats: history.length === 0
             ? null
-            : { count: completed.length, medianMs: median === null ? null : roundTenth(median) },
+            : {
+              // The window the dialog lists, not how many of its rows were
+              // measured: the tooltip names the requests, and the median may rest
+              // on fewer readings when a row never produced a first chunk.
+              count: history.length,
+              medianMs: median === null ? null : roundTenth(median),
+            },
         }
       }
 

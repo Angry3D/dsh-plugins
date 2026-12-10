@@ -8,7 +8,8 @@ one question: how fast did this model request start?
 - **While a request runs** — the first-chunk latency, then the running total.
 - **While it retries** — how long it has been waiting, counted from the first
   failure rather than from the request.
-- **When the session is idle** — the median first chunk of the loaded record.
+- **When the session is idle** — the median first chunk of the ten most recent
+  requests.
   Median, not mean, so one unusually slow request does not become "what I
   usually wait".
 - **On click** — the last ten requests, each with its first chunk, total time and
@@ -43,8 +44,10 @@ leaves the normal range, so a normal request stays quiet.
 
 ## Limits
 
-- **Only the loaded part of a session is measured.** Loading earlier history
-  recomputes the median; the sample is not a whole-session total.
+- **The median is the dialog's ten rows, not the session's.** A request outside
+  them cannot move the figure, so the pill and the list always agree; loading
+  earlier history leaves it unchanged. A request whose first chunk was never
+  measured is skipped rather than counted as zero.
 - **The reading is hidden until a request completes**, and the space it occupies
   stays reserved so the neighbouring dock pills never move.
 - **A retry that never produces output keeps counting.** That is deliberate: the
