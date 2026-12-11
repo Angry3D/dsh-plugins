@@ -1,8 +1,10 @@
 # MasterGo MCP（按需启用）
 
+**中文** · [English](https://github.com/Angry3D/dsh-plugins/blob/main/mastergo-mcp/README.en.md)
+
 一个配置型 bundle：把 MasterGo 的 MCP 服务挂进 DSH 的 `desktop` profile。
 
-[English guide](docs/DETAIL.md) · [中文功能说明](docs/DETAIL.zh.md)
+[English guide](https://github.com/Angry3D/dsh-plugins/blob/main/mastergo-mcp/docs/DETAIL.en.md) · [中文功能说明](https://github.com/Angry3D/dsh-plugins/blob/main/mastergo-mcp/docs/DETAIL.zh.md)
 
 **使用约定：平时关闭，用时再开。** 常驻工具和服务说明会增加上下文成本；这不是包强制保证的新安装默认状态。当前 patch 没有声明 `disabled: true`，实际启用状态请以侧栏 **插件** 页面为准。
 

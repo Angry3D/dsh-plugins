@@ -1,128 +1,114 @@
-# DSH plugins
+# DSH 插件
 
-**English** · [中文](README.zh.md)
+**中文** · [English](README.en.md)
 
-A growing collection of DeepSeek Harness (DSH) plugin bundles, kept in one
-repository and linked into a DSH profile. Each directory is one package.
+这是一个不断扩充的 DeepSeek Harness（DSH）插件包集合，所有包放在同一个仓库里，
+通过 `link:` 挂进 DSH profile。每个目录就是一个包。
 
-The packages are plain ESM with no build step and no `node_modules`: the running
-Harness loads the source directly, so an edit is live as soon as the plugin
-reloads.
+所有包都是纯 ESM，没有构建步骤，也没有 `node_modules`：运行中的 Harness 直接加载源码，
+所以改完文件、等插件重载后改动立刻生效。
 
-## Plugins
+## 包含哪些插件
 
-| Package | Default | What it does | Docs |
+| 包 | 默认 | 作用 | 文档 |
 |---|---|---|---|
-| [`session-manager`](session-manager/) | on | Settings page to filter, archive, restore, and permanently delete archived Sessions; also a delete entry in the Session row menu | [EN](session-manager/docs/DETAIL.md) · [中文](session-manager/docs/DETAIL.zh.md) |
-| [`request-meter`](request-meter/) | on | A pill under the composer: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with output speed on click | [README](request-meter/README.md) |
-| [`trellis-workflow-state`](trellis-workflow-state/) | on | Per-turn Trellis workflow snapshots and `trellis_dispatch` role dispatch inside projects initialized with `trellis init --dsh` | [EN](trellis-workflow-state/docs/DETAIL.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
-| [`mastergo-mcp`](mastergo-mcp/) | off | Connects MasterGo's design MCP server; the access token is read from the credential store | [EN](mastergo-mcp/docs/DETAIL.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
+| [`session-manager`](session-manager/) | 开 | 设置页：按名称和工作空间筛选全部会话，批量归档、恢复、永久删除已归档会话；会话行菜单里也有一项删除入口 | [EN](session-manager/docs/DETAIL.en.md) · [中文](session-manager/docs/DETAIL.zh.md) |
+| [`request-meter`](request-meter/) | 开 | 输入框下方的小胶囊：显示当前模型请求的首字耗时和总用时，空闲时显示中位首字，点开可看最近十次请求及输出速度 | [README](request-meter/README.md) |
+| [`trellis-workflow-state`](trellis-workflow-state/) | 开 | 在 `trellis init --dsh` 初始化的工程里，为每轮对话注入 Trellis 工作流状态，并提供 `trellis_dispatch` 角色派发 | [EN](trellis-workflow-state/docs/DETAIL.en.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
+| [`mastergo-mcp`](mastergo-mcp/) | 关 | 接入 MasterGo 设计稿的 MCP 服务，访问令牌从凭据存储读取 | [EN](mastergo-mcp/docs/DETAIL.en.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 
-`mastergo-mcp` is off by default. While enabled it costs roughly 20k tokens of
-context on every request, for every Session in the profile, so turn it on for a
-design task and off when the task ends.
+`mastergo-mcp` 默认关闭。开启后每次请求约多带 2 万 token 上下文，且对整个 profile
+的所有会话生效，因此只在做设计稿相关任务时打开，任务结束就关掉。
 
-`request-meter` is published to npm as `@relaxcoder/dsh-request-meter`; the
-other packages stay `private: true` and are installed from this repository.
-Their versions record how much each package has moved rather than resolving
-anything.
+`request-meter` 已发布到 npm，包名 `@relaxcoder/dsh-request-meter`；其余包仍为
+`private: true`，从本仓库安装。版本号用来记录每个包演进到什么程度，
+不参与任何依赖解析。
 
-## Requirements
+## 环境要求
 
-- DeepSeek Harness within the range each package declares in `engines.dsh`
-  (currently `^0.2.2-rc.5`); see [Compatibility](#compatibility).
-- A DSH profile whose Plugin Manager can install a local directory.
-- Nothing else: no package manager, no build step, no runtime dependencies.
+- DeepSeek Harness 版本落在各包 `engines.dsh` 声明的范围内（当前为 `^0.2.2-rc.5`），
+  详见[兼容性](#兼容性)。
+- 一个支持安装本地目录的 DSH profile 与插件管理器。
+- 除此之外不需要任何东西：不需要包管理器、不需要构建、没有运行时依赖。
 
-## Installing
+## 安装
 
-Point Plugin Manager at one package directory (**Plugins → Add plugin**), or use
-the agent tool:
+在 **插件 → 添加插件** 里指向某个包目录，或使用 agent 工具：
 
 ```text
 plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/session-manager
 ```
 
-The profile records a `link:` dependency, so this checkout stays the source of
-truth and a later edit applies after the plugin reloads. Install only the
-packages you want.
+profile 会记录一条 `link:` 依赖，因此本仓库始终是唯一源码，之后改文件、插件重载即可生效。
+只安装你需要的包即可。
 
-## Developing
+## 开发
 
-A plain source edit needs nothing but a reload of the plugin row. A change to a
-bundle patch (`cordis.patch.yml`) or to a manifest needs a reinstall:
+只改源码时，重载插件行就能生效。改到 bundle patch（`cordis.patch.yml`）或
+manifest 时，需要重装：
 
 ```text
 plugin_manager  action:remove_bundle   target:@local/<name>
 plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/<dir>
 ```
 
-Renaming a package needs the same pair: the old dependency has to go before the
-new one can be installed, otherwise the install reports `already-installed`.
+重命名包也必须走这一对操作：旧依赖必须先移除，新包才能安装，否则会报 `already-installed`。
 
-Test suites live in `test/` beside the packages that have them. Run them with the
-Electron binary that ships with DSH, not a system `node`:
+测试放在有测试的包的 `test/` 目录下。要用 DSH 自带的 Electron 可执行文件来跑，不能用系统的 `node`：
 
 ```bash
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/*.mjs
 ```
 
-Several tests resolve DSH packages from inside `app.asar`, which an ordinary
-Node runtime cannot read.
+部分测试需要从 `app.asar` 内部解析 DSH 的包，普通 Node 运行时读不到这些文件。
 
-## Compatibility
+## 兼容性
 
-Every package declares `engines.dsh`, currently `^0.2.2-rc.5`. The plugins reach
-into surfaces that are not public contracts — `workspace.detachSession`,
-`ctx.sessions.liveEntryFor`, the `workspace/session-activity` waterfall, the
-`session_projcache` storage domain, and the client's
-`dsh-client-ui-primitives` module — so the range is a deliberate tripwire, not a
-formality. Review it on every DSH upgrade instead of widening it to silence the
-check.
+每个包都声明了 `engines.dsh`，当前是 `^0.2.2-rc.5`。这些插件用到了若干并非公开契约的接缝
+——`workspace.detachSession`、`ctx.sessions.liveEntryFor`、`workspace/session-activity`
+waterfall、`session_projcache` 存储域，以及客户端的 `dsh-client-ui-primitives` 模块——
+所以这个版本范围是刻意设置的警戒线，不是形式主义。每次升级 DSH 都应当复核它，
+而不是为了消除报错而放宽范围。
 
-DSH refuses to install or update a package whose `engines.dsh` rejects the
-running version, which is the point: the failure belongs at install time, not in
-the middle of a delete.
+凡是 `engines.dsh` 拒绝当前运行版本的包，DSH 会拒绝安装或更新——这正是目的：
+失败应当发生在安装时，而不是发生在一次删除操作的中间。
 
-## Versioning
+## 版本策略
 
-One version per package. A version is an anchor, not a resolution input, so it
-moves only when the anchor earns its keep:
+每个包独立版本。版本号是锚点，不是依赖解析的输入，所以只在锚点真正有价值时才动：
 
-- before publishing or handing a package to someone else;
-- to mark a revision worth returning to;
-- after a change that alters behaviour you rely on.
+- 发布或把包交给别人之前；
+- 标记一个值得回退到的版本；
+- 改动了你依赖的行为之后。
 
-Routine commits leave `version` alone; otherwise the field becomes noise and
-every merge conflicts on it. Tag a released revision with the package name,
-because the repository holds several packages:
+日常提交不要动 `version`，否则这个字段会变成噪音，每次合并都冲突。因为仓库里有多个包，
+发布时用包名打 tag：
 
 ```bash
 git tag dsh-session-manager@0.2.0
 ```
 
-Start at `0.x` and stay there while the shape is still moving. `1.0.0` promises
-a stable surface to depend on, and nothing here has that yet.
+从 `0.x` 起步，形态还在变时不要进 `1.0.0`。`1.0.0` 意味着承诺一个稳定的对外接口，
+而这里目前没有任何包具备这个条件。
 
-## Layout
+## 目录结构
 
 ```text
 .
-├── session-manager/        # Host half (index.js) + Client half (client.js)
+├── session-manager/        # Host 半（index.js）+ Client 半（client.js）
 ├── request-meter/
-├── trellis-workflow-state/ # Host only, plus role briefs under roles/
-└── mastergo-mcp/           # configuration-only bundle: no JavaScript
+├── trellis-workflow-state/ # 只有 Host，另有 roles/ 下的角色简报
+└── mastergo-mcp/           # 纯配置 bundle：没有 JavaScript
 ```
 
-Each package carries a `package.json`, a `cordis.patch.yml` bundle patch, its
-`locale/`, an `icon.svg`, and `docs/` with the detail page for both languages.
+每个包都包含 `package.json`、`cordis.patch.yml` bundle patch、`locale/`、`icon.svg`，
+以及中英双语的 `docs/` 详情页。
 
-## Secrets
+## 凭据
 
-No credential belongs in this repository. `mastergo-mcp` reads its token through
-`${credential:MG_MCP_TOKEN}`; the value lives in `~/.dsh/.credentials.yaml`
-(mode `0600`, outside the repository) and is redacted from diagnostics.
+本仓库不存放任何凭据。`mastergo-mcp` 通过 `${credential:MG_MCP_TOKEN}` 读取令牌，
+真实值保存在 `~/.dsh/.credentials.yaml`（权限 `0600`，位于仓库之外），并在诊断信息中脱敏。
 
-## License
+## 许可证
 
-MIT, see [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。

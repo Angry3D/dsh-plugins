@@ -1,79 +1,73 @@
-# Request readings
+# 请求读数
 
-A DeepSeek Harness plugin that puts one reading under the composer and answers
-one question: how fast did this model request start?
+**中文** · [English](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/README.en.md)
 
-![The panel of recent requests](docs/preview.png)
+一个 DeepSeek Harness 插件：在输入框下方放一行读数，只回答一个问题——这次模型请求
+开头有多快？
 
-- **While a request runs** — the first-chunk latency, then the running total.
-- **While it retries** — how long it has been waiting, counted from the first
-  failure rather than from the request.
-- **When the session is idle** — the median first chunk of the ten most recent
-  requests.
-  Median, not mean, so one unusually slow request does not become "what I
-  usually wait".
-- **On click** — the last ten requests, each with its first chunk, total time and
-  output speed.
+![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.1/docs/preview.png)
 
-Nothing is written to disk and no extra model call is made. Every figure is
-folded from the Session event window, which is what lets the reading survive a
-reload, a reconnect, and a session resumed from earlier history.
+- **请求进行中** —— 先显示首字耗时，再转成累计总用时。
+- **重试进行中** —— 显示已经等了多久，从第一次失败算起，而不是从发请求算起。
+- **会话空闲时** —— 最近十次请求的中位首字耗时。用中位数而不是平均数，一次特别慢的
+  请求不会变成"我平时要等多久"。
+- **点击展开** —— 最近十次请求，每条带首字、总用时和输出速度。
 
-## Install
+不写磁盘，也不额外发起模型调用。所有数字都是从 Session 事件窗口里折叠出来的，所以
+重载、重连、从历史恢复的会话都能照常显示。
+
+## 安装
 
 ```bash
 dsh plugin add @relaxcoder/dsh-request-meter
 ```
 
-It can also be installed from a local checkout, which is how it is developed:
+也可以从本地检出安装，开发时就是这么用的：
 
 ```text
 plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/request-meter
 ```
 
-The plugin appears in the dock row under the composer, at its right edge, and
-needs no configuration.
+插件出现在输入框下方的停靠行里，靠右一端，不需要任何配置。
 
-## How the numbers are measured
+## 数字是怎么量出来的
 
-| Reading | Span | Notes |
+| 读数 | 区间 | 说明 |
 |---|---|---|
-| First chunk | `step/start` → the first non-empty text, reasoning or tool-argument fragment | When the live frame was missed (a reconnect, or taking over a running request), the durable assistant stream is used instead |
-| Total | `step/start` → `assistant/message` | One model call. Tool execution is not included, so a turn with several steps produces several readings |
-| Speed | Output tokens ÷ (total − first chunk) | Shown as `— tps` when there is no usage report, no positive generation window, or the quotient exceeds 9999 |
+| 首字 | `step/start` → 第一段非空文本、推理或工具参数片段 | 错过实时帧时（重连，或接管一个正在跑的请求），改用可持久化的 assistant 流 |
+| 总用时 | `step/start` → `assistant/message` | 一次模型调用。不含工具执行，所以一轮里调几次工具就会产生几条读数 |
+| 速度 | 输出 token ÷（总用时 − 首字） | 没有用量报告、生成窗口不为正、或商超过 9999 时显示 `— tps` |
 
-Both boundaries come from the same fold the host's own session statistics use.
+两个边界取自宿主自身会话统计所用的同一份折叠。
 
-Three length bands colour the reading: under 10s green, 10–20s amber, 20s and
-beyond red. The dot always carries the band; a figure joins it only once it
-leaves the normal range, so a normal request stays quiet.
+三档时长给读数上色：10 秒内绿、10–20 秒琥珀、20 秒以上红。圆点永远带档位色，数字
+只在离开正常区间时才跟着变色，所以一次普通的请求保持安静。
 
-## Limits
+## 限制
 
-- **The median is the dialog's ten rows, not the session's.** A request outside
-  them cannot move the figure, so the pill and the list always agree; loading
-  earlier history leaves it unchanged. A request whose first chunk was never
-  measured is skipped rather than counted as zero.
-- **The reading is hidden until a request completes**, and the space it occupies
-  stays reserved so the neighbouring dock pills never move.
-- **A retry that never produces output keeps counting.** That is deliberate: the
-  figure is the time spent waiting, not the time spent generating.
-- **One reading per model call.** A turn that calls tools several times shows the
-  latest call, not a sum over the turn.
+- **中位数取的是面板那十行，不是整个会话。** 面板之外的请求动不了这个数，所以胶囊
+  和列表永远一致；加载更早的历史不会改变它。首字没测到的请求会被跳过，而不是按 0
+  计入。
+- **请求完成前不显示读数**，但它占的位置一直留着，相邻的停靠胶囊不会跳动。
+- **一直没产出内容的重试会继续计时。** 这是有意的：这个数字是等待时间，不是生成
+  时间。
+- **一次模型调用一条读数。** 一轮里多次调用工具，显示的是最近那次，不是整轮求和。
 
-## Development
+## 开发
 
 ```bash
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/reading.test.mjs
 ```
 
-The suite drives the bundled client module with synthetic Session events, with no
-browser and no React renderer. It needs the Electron binary that ships with DSH,
-because it resolves DSH packages from inside `app.asar`.
+测试用合成的 Session 事件驱动包里那个 client 模块，不需要浏览器，也不需要 React
+渲染器。它要求用 DSH 自带的 Electron 可执行文件，因为要从 `app.asar` 里解析 DSH
+的包。
 
-A plain source edit applies after the plugin reloads. A change to
-`cordis.patch.yml` or to `package.json` needs a reinstall.
+改源码在插件重载后生效。改 `cordis.patch.yml` 或 `package.json` 需要重新安装。
 
-## License
+更完整的说明见[中文详情](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/docs/DETAIL.zh.md)，
+也有 [English guide](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/docs/DETAIL.en.md)。
 
-MIT.
+## 许可证
+
+MIT。

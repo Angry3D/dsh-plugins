@@ -1,27 +1,38 @@
-# Trellis workflow state
+# Trellis 工作流状态
 
-[English guide](docs/DETAIL.md) · [中文说明](docs/DETAIL.zh.md)
+**中文** · [English](https://github.com/Angry3D/dsh-plugins/blob/main/trellis-workflow-state/README.en.md)
 
-This private bundle adds the current Trellis workflow state to each parent turn and gives an active Trellis project a local `trellis_dispatch` tool for implement, check, and research roles.
+这个私有 bundle 为每轮父对话注入当前 Trellis 工作流状态，并给活跃的 Trellis 工程提供
+一个本地 `trellis_dispatch` 工具，用于 implement、check、research 三种角色派发。
 
-## Activation and safety
+## 生效条件与安全约束
 
-The bundle is active only when both `.trellis/workflow.md` and `.dsh/skills/trellis-start/SKILL.md` exist. Task pointers are resolved below the real `.trellis/tasks` directory; missing or symlinked paths that resolve outside that directory are rejected. A dispatched child must use an existing directory under the same real Trellis root as its parent, so a nested Trellis project cannot silently replace the parent's workflow.
+只有 `.trellis/workflow.md` 和 `.dsh/skills/trellis-start/SKILL.md` 同时存在时，bundle
+才生效。任务指针在真实的 `.trellis/tasks` 目录下解析；缺失的路径、或软链指向该目录之外
+的路径，都会被拒绝。被派发的子会话必须使用与父会话同一个真实 Trellis 根下的已存在
+目录，所以嵌套的 Trellis 工程无法悄悄顶替父会话的工作流。
 
-Dispatcher messages carry an internal task binding. The child briefing therefore uses the task selected when dispatch started, rather than rereading a mutable child-session pointer. Unmarked children remain unchanged.
+派发消息带一个内部任务绑定。因此子会话的任务简报用的是派发开始时选定的那个任务，而不
+是重新读一个可变的子会话指针。没有被标记的子会话不受影响。
 
-## Configuration
+## 配置
 
-The bundle's defaults are enabled, a 4000-character workflow contribution, role briefings enabled, and a 12000-character role-context budget. Role budgets are soft: whole manifest entries are omitted when needed; a manifest line is never cut in half.
+bundle 的默认值：启用、工作流注入上限 4000 字符、角色简报启用、角色上下文预算 12000
+字符。角色预算是软性的：必要时整条清单条目会被省略，但清单里的一行绝不会被从中间切断。
 
-## Local development
+## 本地开发
 
-The source is tracked in this repository. In the profile's local `link:` setup, ordinary source edits are picked up when the plugin row reloads. Manifest or patch changes may require the normal plugin reload/restart reported by the running plugin manager; this document does not promise automatic hot reload for every DSH build.
+源码就跟踪在本仓库里。在 profile 的本地 `link:` 方式下，普通的源码改动在插件行重载时
+就会生效。清单或 patch 的改动可能需要按运行中的插件管理器所提示的方式重载或重启；本文
+不承诺所有 DSH 构建都支持自动热重载。
 
-Run the focused tests with the embedded DSH Node:
+用 DSH 内置的 Node 跑聚焦测试：
 
 ```bash
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test trellis-workflow-state/test/plugin.test.js
 ```
 
-No package installation, network access, or profile change is required for these tests.
+这些测试不需要安装依赖、不需要联网，也不需要改 profile。
+
+更完整的说明见[中文详情](https://github.com/Angry3D/dsh-plugins/blob/main/trellis-workflow-state/docs/DETAIL.zh.md)
+或 [English guide](https://github.com/Angry3D/dsh-plugins/blob/main/trellis-workflow-state/docs/DETAIL.en.md)。

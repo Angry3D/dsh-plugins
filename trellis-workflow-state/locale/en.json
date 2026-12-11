@@ -2,6 +2,6 @@
   "meta": {
     "title": "Trellis workflow state",
     "description": "Adds per-turn Trellis workflow snapshots and explicit implement/check/research dispatch in DSH-initialized Trellis projects.",
-    "detail": "docs/DETAIL.md"
+    "detail": "docs/DETAIL.en.md"
   }
 }
