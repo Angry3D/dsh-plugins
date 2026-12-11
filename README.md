@@ -22,8 +22,10 @@ reloads.
 context on every request, for every Session in the profile, so turn it on for a
 design task and off when the task ends.
 
-All packages are `private: true` and are not published to npm. Their versions
-record how much each package has moved rather than resolving anything.
+`request-meter` is published to npm as `@relaxcoder/dsh-request-meter`; the
+other packages stay `private: true` and are installed from this repository.
+Their versions record how much each package has moved rather than resolving
+anything.
 
 ## Requirements
 

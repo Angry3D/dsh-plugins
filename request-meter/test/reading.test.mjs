@@ -208,7 +208,7 @@ module.apply(ctx)
 assert.equal(registration.options.name, 'conversation.composer.dock')
 assert.equal(registration.options.id, 'request-meter')
 
-assert.equal(registered.id, '@local/dsh-request-meter')
+assert.equal(registered.id, '@relaxcoder/dsh-request-meter')
 assert.equal(registration.options.locale, 'request-meter')
 // A Harness Client package changes without notice, and a throwing import blanks
 // the whole slot entry. The dock primitives are reimplemented in this file, so no
@@ -229,7 +229,7 @@ for (const key of dictionaryKeys) {
   assert.ok(!/[\u3400-\u9fff]/u.test(runtimeDictionary.en[key]), `English message ${key} contains no Chinese fallback`)
 }
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(manifest.name, '@local/dsh-request-meter')
+assert.equal(manifest.name, '@relaxcoder/dsh-request-meter')
 assert.equal(manifest.exports['./locale/*.json'], './locale/*.json')
 for (const [language, title] of [['zh', '请求读数'], ['en', 'Request readings']]) {
   const meta = JSON.parse(readFileSync(new URL(`../locale/${language}.json`, import.meta.url), 'utf8')).meta

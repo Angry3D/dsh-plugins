@@ -11,10 +11,10 @@
  * the host's session-statistics fold uses — so they are the request's real
  * first-chunk latency and wall time, not a client-side estimate.
  *
- * @module @local/dsh-request-meter/client
+ * @module @relaxcoder/dsh-request-meter/client
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-request-meter',
+  id: '@relaxcoder/dsh-request-meter',
   factory(require) {
     const React = require('react')
     const ReactDOM = require('react-dom')

@@ -21,6 +21,12 @@ reload, a reconnect, and a session resumed from earlier history.
 
 ## Install
 
+```bash
+dsh plugin add @relaxcoder/dsh-request-meter
+```
+
+It can also be installed from a local checkout, which is how it is developed:
+
 ```text
 plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/request-meter
 ```

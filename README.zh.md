@@ -20,7 +20,8 @@
 `mastergo-mcp` 默认关闭。开启后每次请求约多带 2 万 token 上下文，且对整个 profile
 的所有会话生效，因此只在做设计稿相关任务时打开，任务结束就关掉。
 
-所有包均为 `private: true`，不发布到 npm。版本号用来记录每个包演进到什么程度，
+`request-meter` 已发布到 npm，包名 `@relaxcoder/dsh-request-meter`；其余包仍为
+`private: true`，从本仓库安装。版本号用来记录每个包演进到什么程度，
 不参与任何依赖解析。
 
 ## 环境要求
