@@ -1,10 +1,18 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "Displays each model request's first-chunk latency and total time below the composer, with recent readings and output speed on click.",
   "license": "MIT",
   "homepage": "https://github.com/Angry3D/dsh-plugins/tree/main/request-meter",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Angry3D/dsh-plugins.git",
+    "directory": "request-meter"
+  },
+  "bugs": {
+    "url": "https://github.com/Angry3D/dsh-plugins/issues"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -24,8 +32,10 @@
     "client.js",
     "cordis.patch.yml",
     "icon.svg",
+    "assets",
     "docs",
-    "locale"
+    "locale",
+    "screenshots.json"
   ],
   "dsh": {
     "bundle": {

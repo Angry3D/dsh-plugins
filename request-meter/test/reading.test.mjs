@@ -250,8 +250,24 @@ for (const [language, title] of [['zh', '请求读数'], ['en', 'Request reading
   assert.equal(preview.subarray(1, 4).toString(), 'PNG', 'the preview is a PNG')
   assert.ok(preview.length < 5 * 1024 * 1024, 'the preview stays inside the detail-image limit')
   // Nothing else may sit in docs/: a working screenshot would be published too.
+  // Which images are meant to be published is declared in screenshots.json, so
+  // the check compares the directory against that declaration rather than a
+  // list that has to be edited every time a shot is added.
   const docFiles = readdirSync(new URL('../docs', import.meta.url)).sort()
-  assert.deepEqual(docFiles, ['DETAIL.en.md', 'DETAIL.zh.md', 'preview.png'], 'docs/ holds only the two documents and their image')
+  const declared = JSON.parse(
+    readFileSync(new URL('../screenshots.json', import.meta.url), 'utf8'),
+  )
+  assert.ok(Array.isArray(declared) && declared.length >= 1 && declared.length <= 8,
+    'screenshots.json declares between one and eight images')
+  for (const path of declared) {
+    assert.ok(!path.startsWith('/') && !path.includes('..'),
+      `${path} stays inside the plugin directory`)
+  }
+  assert.deepEqual(
+    docFiles,
+    ['DETAIL.en.md', 'DETAIL.zh.md', ...declared.map((path) => path.replace(/^docs\//, ''))].sort(),
+    'docs/ holds the two documents and exactly the screenshots declared in screenshots.json',
+  )
 }
 const DICTIONARY_ZH = runtimeDictionary.zh
 const t = (key) => DICTIONARY_ZH[key]

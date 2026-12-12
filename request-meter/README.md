@@ -5,7 +5,7 @@
 一个 DeepSeek Harness 插件：在输入框下方放一行读数，只回答一个问题——这次模型请求
 开头有多快？
 
-![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.1/docs/preview.png)
+![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.2/docs/preview.png)
 
 - **请求进行中** —— 先显示首字耗时，再转成累计总用时。
 - **重试进行中** —— 显示已经等了多久，从第一次失败算起，而不是从发请求算起。
