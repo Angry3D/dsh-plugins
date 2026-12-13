@@ -202,7 +202,7 @@ memory and disk, and nothing else deletes it.
 - This uses the shipped per-file storage layout. With another
   `sessionPersistence` backend the Host reports the Session as unsupported
   rather than guessing a path.
-- Verified against installed DSH `0.2.2-rc.5`. `runMaintenance`, `whenIdle`, and
+- Verified against installed DSH `0.3.0-rc.1`. `runMaintenance`, `whenIdle`, and
   `workspace/session-unarchiving` have public contracts. Resident Session
   retirement still relies on the runtime methods `liveEntryFor` and
   `detachEntered`, which DSH declares **private**; there is no public Session

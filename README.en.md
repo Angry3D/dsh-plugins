@@ -30,7 +30,7 @@ anything.
 ## Requirements
 
 - DeepSeek Harness within the range each package declares in `engines.dsh`
-  (currently `^0.2.2-rc.5`); see [Compatibility](#compatibility).
+  (currently `^0.3.0-rc.1`); see [Compatibility](#compatibility).
 - A DSH profile whose Plugin Manager can install a local directory.
 - Nothing else: no package manager, no build step, no runtime dependencies.
 
@@ -72,7 +72,7 @@ Node runtime cannot read.
 
 ## Compatibility
 
-Every package declares `engines.dsh`, currently `^0.2.2-rc.5`. The plugins reach
+Every package declares `engines.dsh`, currently `^0.3.0-rc.1`. The plugins reach
 into surfaces that are not public contracts — `workspace.detachSession`,
 `ctx.sessions.liveEntryFor`, the `workspace/session-activity` waterfall, the
 `session_projcache` storage domain, and the client's

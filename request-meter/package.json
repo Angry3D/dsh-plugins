@@ -1,6 +1,6 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "description": "Displays each model request's first-chunk latency and total time below the composer, with recent readings and output speed on click.",
   "license": "MIT",
@@ -51,6 +51,6 @@
     }
   },
   "engines": {
-    "dsh": "^0.2.2-rc.5"
+    "dsh": "^0.3.0-rc.1"
   }
 }

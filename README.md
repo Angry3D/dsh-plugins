@@ -26,7 +26,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness 版本落在各包 `engines.dsh` 声明的范围内（当前为 `^0.2.2-rc.5`），
+- DeepSeek Harness 版本落在各包 `engines.dsh` 声明的范围内（当前为 `^0.3.0-rc.1`），
   详见[兼容性](#兼容性)。
 - 一个支持安装本地目录的 DSH profile 与插件管理器。
 - 除此之外不需要任何东西：不需要包管理器、不需要构建、没有运行时依赖。
@@ -64,7 +64,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/*.mjs
 
 ## 兼容性
 
-每个包都声明了 `engines.dsh`，当前是 `^0.2.2-rc.5`。这些插件用到了若干并非公开契约的接缝
+每个包都声明了 `engines.dsh`，当前是 `^0.3.0-rc.1`。这些插件用到了若干并非公开契约的接缝
 ——`workspace.detachSession`、`ctx.sessions.liveEntryFor`、`workspace/session-activity`
 waterfall、`session_projcache` 存储域，以及客户端的 `dsh-client-ui-primitives` 模块——
 所以这个版本范围是刻意设置的警戒线，不是形式主义。每次升级 DSH 都应当复核它，

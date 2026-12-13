@@ -5,7 +5,7 @@
 A DeepSeek Harness plugin that puts one reading under the composer and answers
 one question: how fast did this model request start?
 
-![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.2/docs/preview.png)
+![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.3/docs/preview.png)
 
 - **While a request runs** — the first-chunk latency, then the running total.
 - **While it retries** — how long it has been waiting, counted from the first
