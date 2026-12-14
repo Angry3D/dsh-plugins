@@ -5,7 +5,7 @@
 一个 DeepSeek Harness 插件：在输入框下方或对话顶部右侧放一枚读数胶囊，只回答一个
 问题——这次模型请求开头有多快？默认仍在输入框下方，两个位置互斥，不会重复显示。
 
-![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.3/docs/preview.png)
+![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.3.0/docs/preview.png)
 
 上图是输入框下方位置的样例；切换位置不改变统计或最近请求面板。
 

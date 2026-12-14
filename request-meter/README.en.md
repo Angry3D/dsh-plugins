@@ -7,7 +7,7 @@ the right of the conversation header and answers one question: how fast did this
 model request start? Below the composer remains the default. The two positions
 are mutually exclusive, so the pill is never shown twice.
 
-![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.3/docs/preview.png)
+![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.3.0/docs/preview.png)
 
 The image shows the below-composer position. Changing position does not change
 the statistics or the recent-requests panel.
