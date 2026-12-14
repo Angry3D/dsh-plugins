@@ -1,11 +1,12 @@
 /**
- * Request meter — a standing, clickable reading in the composer dock.
+ * Request meter — one clickable reading in the composer dock or session header.
  *
  * While a model request runs it reports that request's first-chunk latency and
  * total time; once the conversation settles it falls back to a session summary
  * (the median first-chunk latency). Clicking opens an in-memory list of the last
- * few requests. Nothing is written to disk or the session log; after a reload,
+ * few requests. Readings are not written to disk or the session log; after a reload,
  * the history and summary are rebuilt from the loaded Session event window.
+ * Only the selected position is persisted, through the Host configuration service.
  *
  * The figures come from the Session event window — the same durable boundaries
  * the host's session-statistics fold uses — so they are the request's real
@@ -21,6 +22,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'request-meter'
+    const CONFIG_ENTRY = 'request-meter'
+    const POSITIONS = ['composer', 'header']
     /** Hover delay before a tooltip appears, matching the host's dock pills. */
     const TOOLTIP_DELAY_MS = 200
     /** How long a finished reading stays readable before the summary returns. */
@@ -111,6 +114,19 @@ window.__ModuleLoader__.load({
         tps: '{value} tps',
         tpsUnknown: '— tps',
         tpsHint: '— tps：缺少用量或有效生成时段，速度不可测',
+        displaySettings: '显示设置',
+        positionLabel: '胶囊位置',
+        composerPosition: '输入框下方',
+        headerPosition: '对话顶部右侧',
+        positionHint: '只在所选位置显示，保存后应用于当前配置下的所有会话。',
+        save: '保存',
+        saving: '正在保存…',
+        saved: '已保存',
+        settingsLoading: '正在读取配置…',
+        settingsUnavailable: '当前环境未提供此插件的配置，暂时无法修改。',
+        settingsReadonly: '当前配置只读，无法修改。',
+        saveRefused: '保存未成功：配置可能已被其他页面修改，或此修改被更高层配置覆盖。请重新选择后重试。',
+        saveFailed: '保存失败：{reason}',
       },
       en: {
         waiting: 'waiting',
@@ -130,12 +146,138 @@ window.__ModuleLoader__.load({
         tps: '{value} tps',
         tpsUnknown: '— tps',
         tpsHint: '— tps: missing usage or a usable generation window; speed unavailable',
+        displaySettings: 'Display settings',
+        positionLabel: 'Capsule position',
+        composerPosition: 'Below composer',
+        headerPosition: 'Conversation header right',
+        positionHint: 'Show in one position only. Saving applies to all sessions in this profile.',
+        save: 'Save',
+        saving: 'Saving…',
+        saved: 'Saved',
+        settingsLoading: 'Loading configuration…',
+        settingsUnavailable: 'Configuration for this plugin is unavailable in this environment.',
+        settingsReadonly: 'This configuration is read-only.',
+        saveRefused: 'Not saved: another page may have changed the configuration, or a higher layer overrides it. Select again and retry.',
+        saveFailed: 'Could not save: {reason}',
       },
     }
 
     /** Fill `{name}` placeholders in one message. */
     function fill(template, values) {
       return String(template).replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole))
+    }
+
+    /** The Host owns accepted values and persistence; this bridge only follows its shared form. */
+    function positionPreferences() {
+      const unavailable = { status: 'unavailable', value: undefined, revision: undefined, writable: false }
+      let snapshot = unavailable
+      let form
+      const listeners = new Set()
+      const publish = (next) => {
+        if (next === snapshot) return
+        snapshot = next
+        for (const listener of [...listeners]) listener()
+      }
+      return {
+        getSnapshot: () => snapshot,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        attach(next) {
+          form = next
+          const refresh = () => { publish(next.getSnapshot()) }
+          const off = next.subscribe(refresh)
+          refresh()
+          return () => {
+            off()
+            if (form === next) { form = undefined; publish(unavailable) }
+          }
+        },
+        async save(position, revision) {
+          if (!POSITIONS.includes(position)) throw new Error('Invalid capsule position')
+          if (form === undefined || snapshot.status !== 'ready' || !snapshot.writable) return false
+          return form.mutate([{ op: 'set', path: ['position'], value: position }], revision)
+        },
+      }
+    }
+
+    /** One form adapter for the staged details page and the immediate popup shortcut. */
+    function PositionSettings({ preferences, t, compact = false }) {
+      const snapshot = React.useSyncExternalStore(preferences.subscribe, preferences.getSnapshot, preferences.getSnapshot)
+      const accepted = snapshot.value?.position
+      const ready = snapshot.status === 'ready' && POSITIONS.includes(accepted)
+      const [draft, setDraft] = React.useState(null)
+      const [pending, setPending] = React.useState(false)
+      const [feedback, setFeedback] = React.useState(null)
+      const busy = React.useRef(false)
+      const mounted = React.useRef(true)
+      const id = React.useId()
+      React.useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+      const chosen = draft?.position ?? accepted ?? 'composer'
+      const disabled = !ready || !snapshot.writable || pending
+      const save = async (position, revision) => {
+        if (busy.current || disabled) return
+        busy.current = true
+        setPending(true)
+        setFeedback(null)
+        try {
+          const ok = await preferences.save(position, revision)
+          if (!mounted.current) return
+          if (ok) { setDraft(null); setFeedback({ error: false, text: t('saved') }) }
+          else {
+            // Keep the choice, but a deliberate retry must capture the refreshed revision.
+            setDraft(null)
+            setFeedback({ error: true, text: t('saveRefused') })
+          }
+        } catch (error) {
+          if (mounted.current) setFeedback({ error: true, text: fill(t('saveFailed'), { reason: error instanceof Error ? error.message : String(error) }) })
+        } finally {
+          busy.current = false
+          if (mounted.current) setPending(false)
+        }
+      }
+      const positionName = (position) => position === 'composer' ? t('composerPosition') : t('headerPosition')
+      const status = pending ? t('saving') : feedback?.text ?? (
+        snapshot.status === 'loading' ? t('settingsLoading') : !ready ? t('settingsUnavailable') : !snapshot.writable ? t('settingsReadonly') : null
+      )
+      const message = status === null ? null : h('div', {
+        key: 'status',
+        className: 'request-meter__settingsStatus',
+        role: feedback?.error ? 'alert' : 'status',
+      }, status)
+      if (compact) return h('div', { className: 'request-meter__shortcut' }, [
+        h('label', { key: 'label', htmlFor: id }, t('positionLabel')),
+        h('select', {
+          key: 'select', id, value: ready ? accepted : 'composer', disabled,
+          onChange: (event) => { void save(event.target.value, snapshot.revision) },
+        }, POSITIONS.map(position => h('option', { key: position, value: position }, positionName(position)))),
+        message,
+      ])
+      return h('form', {
+        className: 'request-meter__settings',
+        onSubmit: (event) => { event.preventDefault(); void save(chosen, draft?.revision ?? snapshot.revision) },
+      }, [
+        h('h3', { key: 'title' }, t('displaySettings')),
+        h('fieldset', { key: 'choices', disabled }, [
+          h('legend', { key: 'legend' }, t('positionLabel')),
+          ...POSITIONS.map(position => h('label', { key: position }, [
+            h('input', {
+              type: 'radio', name: id, value: position, checked: chosen === position,
+              onChange: () => {
+                setDraft({ position, revision: snapshot.revision })
+                setFeedback(null)
+              },
+            }), positionName(position),
+          ])),
+        ]),
+        h('p', { key: 'hint', className: 'request-meter__settingsHint' }, t('positionHint')),
+        h('button', { key: 'save', type: 'submit', disabled: disabled || chosen === accepted }, pending ? t('saving') : t('save')),
+        message,
+      ])
     }
 
     /**
@@ -170,6 +312,7 @@ window.__ModuleLoader__.load({
     function Tooltip({ label, disabled, children }) {
       const anchorRef = React.useRef(null)
       const timerRef = React.useRef(null)
+      const tipRef = React.useRef(null)
       const [at, setAt] = React.useState(null)
 
       const cancel = () => {
@@ -193,7 +336,8 @@ window.__ModuleLoader__.load({
           const half = 90
           setAt({
             left: Math.round(Math.min(Math.max(rect.left + rect.width / 2, half + 8), window.innerWidth - half - 8)),
-            top: Math.round(rect.top - 6),
+            top: Math.round(rect.top < 60 ? rect.bottom + 6 : rect.top - 6),
+            below: rect.top < 60,
           })
         }, TOOLTIP_DELAY_MS)
       }
@@ -202,6 +346,16 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (disabled) hide()
       }, [disabled])
+      React.useEffect(() => {
+        if (at === null || tipRef.current === null) return
+        const rect = tipRef.current.getBoundingClientRect()
+        const half = rect.width / 2
+        const left = Math.max(half + 12, Math.min(at.left, window.innerWidth - half - 12))
+        const top = at.below
+          ? Math.max(12, Math.min(at.top, window.innerHeight - rect.height - 12))
+          : Math.max(rect.height + 12, Math.min(at.top, window.innerHeight - 12))
+        if (left !== at.left || top !== at.top) setAt({ ...at, left, top })
+      }, [at])
 
       return h(React.Fragment, null,
         h('span', {
@@ -213,9 +367,10 @@ window.__ModuleLoader__.load({
           onBlur: hide,
         }, children),
         at === null ? null : ReactDOM.createPortal(h('div', {
+          ref: tipRef,
           role: 'tooltip',
           className: 'request-meter__tip',
-          style: { left: `${at.left}px`, top: `${at.top}px` },
+          style: { left: `${at.left}px`, top: `${at.top}px`, transform: at.below ? 'translateX(-50%)' : undefined },
         }, label), document.body))
     }
 
@@ -804,16 +959,16 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The composer-dock reading: a pill skinned exactly like the host's other
+     * The selected-position reading: a pill skinned like the host's other
      * statistics pills, its state dot, and the portalled dialog of recent
      * requests.
      *
      * Colour policy: the dot always carries the latency band; a figure only
      * takes the band colour once it is slow. No phase gets its own hue.
      * @param props - the injected reading hook and the locale seat.
-     * @returns the pill and its balancing spacer.
+     * @returns the pill, its dialog, and a dock-only balancing spacer.
      */
-    function RequestMeter({ useReading, t }) {
+    function RequestMeter({ useReading, t, position = 'composer', preferences }) {
       const reading = useReading(readingOf)
       const { visible, phase, firstMs, totalMs, stats, history } = reading
       const waiting = phase === 'waiting'
@@ -825,17 +980,42 @@ window.__ModuleLoader__.load({
       const [placement, setPlacement] = React.useState(null)
       const rootRef = React.useRef(null)
       const panelRef = React.useRef(null)
+      const pillRef = React.useRef(null)
+      const focusOnOpen = React.useRef(false)
+      const panelId = React.useId()
 
       useDismissOnOutsidePointer(rootRef, panelRef, open && visible, setOpen)
       React.useEffect(() => {
         if (!open) return undefined
-        const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          if (panelRef.current?.contains(document.activeElement)) pillRef.current?.focus({ preventScroll: true })
+          setOpen(false)
+        }
         document.addEventListener('keydown', onKey)
         return () => { document.removeEventListener('keydown', onKey) }
       }, [open])
       React.useEffect(() => {
         if (!visible && open) setOpen(false)
       }, [visible, open])
+      React.useEffect(() => {
+        if (!open || !focusOnOpen.current) return
+        focusOnOpen.current = false
+        panelRef.current?.focus({ preventScroll: true })
+      }, [open])
+      React.useEffect(() => {
+        if (!open || !visible) return undefined
+        const update = () => {
+          if (rootRef.current !== null) setPlacement(panelPlacement())
+        }
+        update()
+        window.addEventListener('resize', update)
+        window.addEventListener('scroll', update, true)
+        return () => {
+          window.removeEventListener('resize', update)
+          window.removeEventListener('scroll', update, true)
+        }
+      }, [open, visible, position])
 
       const totalText = totalMs === null ? null : formatDuration(totalMs, t('unitSecond'), t('unitMinute'))
       const firstText = firstMs === null ? null : formatDuration(firstMs, t('unitSecond'), t('unitMinute'))
@@ -902,14 +1082,16 @@ window.__ModuleLoader__.load({
       })
 
       const pill = h('button', {
+        ref: pillRef,
         type: 'button',
         className: 'request-meter__pill',
         'aria-haspopup': 'dialog',
         'aria-expanded': open,
+        'aria-controls': open ? panelId : undefined,
         'aria-label': plain,
         tabIndex: visible ? 0 : -1,
         onMouseDown: (event) => { event.preventDefault() },
-        onClick: () => { if (open) setOpen(false); else openPanel() },
+        onClick: (event) => { if (open) setOpen(false); else openPanel(event?.detail === 0) },
       }, dot, label)
 
       // Only the idle summary explains itself on hover; during a request the pill
@@ -924,10 +1106,14 @@ window.__ModuleLoader__.load({
       const anchor = h('span', {
         key: 'anchor',
         ref: rootRef,
+        className: position === 'header' ? 'request-meter__anchor request-meter__anchor--header' : 'request-meter__anchor',
         'data-request-meter': phase,
+        'data-request-meter-position': position,
         'aria-hidden': visible ? undefined : true,
         style: {
-          ...RESERVED_STYLE,
+          ...(position === 'composer' ? RESERVED_STYLE : {
+            ...RESERVED_STYLE, width: 'min(15em, 32vw)', maxWidth: 'min(15em, 32vw)',
+          }),
           display: 'inline-flex',
           alignItems: 'center',
           // Left-aligned inside the reserve: the reading starts at one fixed
@@ -936,7 +1122,7 @@ window.__ModuleLoader__.load({
           minWidth: 0,
           // Visually last in the dock row: the ContextMeter is rendered after
           // the slot, so flex order is what puts this reading at the far right.
-          order: 99,
+          order: position === 'composer' ? 99 : undefined,
           boxSizing: 'border-box',
           opacity: visible ? 1 : 0,
           transition: 'opacity 240ms ease',
@@ -986,15 +1172,27 @@ window.__ModuleLoader__.load({
         panelRows.push(rowNode(`row-${index}`, timeLabel(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true))
       }
 
-      const openPanel = () => {
-        const rect = rootRef.current === null ? null : rootRef.current.getBoundingClientRect()
-        if (rect === null) return
-        const above = rect.top >= PANEL_MIN_ABOVE
-        setPlacement({
-          right: Math.max(12, Math.round(window.innerWidth - rect.right)),
-          top: above ? null : Math.round(rect.bottom + PANEL_GAP),
-          bottom: above ? Math.round(window.innerHeight - rect.top + PANEL_GAP) : null,
-        })
+      const panelPlacement = () => {
+        const rect = rootRef.current.getBoundingClientRect()
+        const panelRect = panelRef.current?.getBoundingClientRect()
+        const width = Math.min(panelRect?.width ?? 384, Math.max(0, window.innerWidth - 24))
+        const height = panelRect?.height ?? PANEL_MIN_ABOVE
+        const roomAbove = Math.max(0, rect.top - PANEL_GAP - 12)
+        const roomBelow = Math.max(0, window.innerHeight - rect.bottom - PANEL_GAP - 12)
+        const below = position === 'header'
+          ? roomBelow >= Math.min(height, PANEL_MIN_ABOVE) || roomBelow >= roomAbove
+          : rect.top < PANEL_MIN_ABOVE && roomBelow >= roomAbove
+        return {
+          right: Math.round(Math.max(12, Math.min(window.innerWidth - width - 12, window.innerWidth - rect.right))),
+          top: below ? Math.round(Math.max(12, rect.bottom + PANEL_GAP)) : null,
+          bottom: below ? null : Math.round(Math.max(12, window.innerHeight - rect.top + PANEL_GAP)),
+          maxHeight: below ? roomBelow : roomAbove,
+        }
+      }
+      const openPanel = (keyboard = false) => {
+        if (rootRef.current === null) return
+        focusOnOpen.current = keyboard
+        setPlacement(panelPlacement())
         setOpen(true)
       }
 
@@ -1014,10 +1212,16 @@ window.__ModuleLoader__.load({
       const panel = open && visible && placement !== null
         ? ReactDOM.createPortal(h('div', {
           ref: panelRef,
+          id: panelId,
+          tabIndex: -1,
           className: 'request-meter__panel',
           role: 'dialog',
           'aria-label': fill(t('panelTitle'), { count: history.length }),
-          style: { right: `${placement.right}px`, top: placement.top === null ? undefined : `${placement.top}px`, bottom: placement.bottom === null ? undefined : `${placement.bottom}px` },
+          style: {
+            right: `${placement.right}px`, top: placement.top === null ? undefined : `${placement.top}px`,
+            bottom: placement.bottom === null ? undefined : `${placement.bottom}px`,
+            maxHeight: placement.maxHeight === undefined ? undefined : `${placement.maxHeight}px`,
+          },
         }, [
           h('div', { key: 'title', className: 'request-meter__title' }, [
             // The heading names the list only. The session median lives in the
@@ -1041,6 +1245,7 @@ window.__ModuleLoader__.load({
               panelRows,
             ])
             : h('div', { key: 'empty', className: 'request-meter__empty' }, t('panelEmpty')),
+          preferences === undefined ? null : h(PositionSettings, { key: 'position', compact: true, preferences, t }),
         ]), document.body)
         : null
 
@@ -1048,12 +1253,13 @@ window.__ModuleLoader__.load({
       // neighbouring pill by half of it. An exactly-equal spacer on the opposite
       // side cancels that: the three host pills stay on their original centre,
       // and the reading fills the right slot instead of widening the row.
-      const spacer = h('span', {
+      const spacer = position === 'composer' ? h('span', {
         key: 'spacer',
         'aria-hidden': true,
         style: { ...RESERVED_STYLE, display: 'block', height: '1px', order: -1, pointerEvents: 'none' },
-      })
+      }) : null
 
+      if (position === 'header' && !visible) return null
       return h(React.Fragment, null, spacer, anchor, panel)
     }
 
@@ -1081,6 +1287,9 @@ window.__ModuleLoader__.load({
   cursor: pointer;
 }
 .request-meter__label { min-width: 0; overflow: visible; }
+.request-meter__anchor--header .request-meter__pill { min-width: 0; max-width: 100%; }
+.request-meter__anchor--header .request-meter__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.request-meter__anchor--header .request-meter__tipAnchor { min-width: 0; max-width: 100%; }
 .request-meter__sep { color: var(--dsw-alias-separator-primary); margin: 0 6px; }
 @media (hover: hover) {
   .request-meter__pill:hover { background: var(--dsw-alias-interactive-bg-hover); }
@@ -1101,6 +1310,7 @@ window.__ModuleLoader__.load({
 .request-meter__tipAnchor { display: inline-flex; }
 .request-meter__tip {
   position: fixed;
+  box-sizing: border-box;
   z-index: 1200;
   transform: translate(-50%, -100%);
   max-width: min(280px, calc(100vw - 24px));
@@ -1188,11 +1398,49 @@ window.__ModuleLoader__.load({
 .request-meter__head .request-meter__cell { color: var(--dsw-alias-label-tertiary); }
 .request-meter__time { color: var(--dsw-alias-label-tertiary); }
 .request-meter__empty { color: var(--dsw-alias-label-tertiary); }
+.request-meter__shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.request-meter__shortcut select { min-width: 0; max-width: 100%; }
+.request-meter__settings {
+  max-width: 560px;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.6;
+}
+.request-meter__settings h3 { font-size: inherit; font-weight: 600; margin: 0 0 16px; }
+.request-meter__settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.request-meter__settings legend { margin-bottom: 8px; }
+.request-meter__settings fieldset label { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+.request-meter__settings input { accent-color: var(--dsw-alias-brand-primary); }
+.request-meter__settingsHint { color: var(--dsw-alias-label-tertiary); margin: 12px 0; }
+.request-meter__settings button,
+.request-meter__shortcut select {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  padding: 5px 10px;
+  background: var(--dsw-specific-menu);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+.request-meter__settings button { cursor: pointer; }
+.request-meter__settings button:disabled,
+.request-meter__shortcut select:disabled { opacity: 0.5; cursor: not-allowed; }
+.request-meter__settings button:focus-visible,
+.request-meter__shortcut select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.request-meter__settingsStatus { grid-column: 1 / -1; color: var(--dsw-alias-label-tertiary); margin-top: 8px; overflow-wrap: anywhere; }
+.request-meter__settingsStatus[role='alert'] { color: var(--dsw-alias-state-error-primary); }
 `.trim()
 
     return {
       inject: ['slots', 'locale', 'sessions'],
-      apply(ctx) {
+      apply(ctx, config = {}) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARY), 'request-meter: dictionaries')
         ctx.effect(() => {
           const style = document.createElement('style')
@@ -1202,13 +1450,34 @@ window.__ModuleLoader__.load({
           return () => { style.remove() }
         }, 'request-meter: styles')
         const sourceFor = readingSources(ctx)
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
-          id: 'request-meter',
-          order: 2,
-          locale: NS,
-          inject: (sessionId) => ({ hooks: { reading: sourceFor(sessionId) } }),
-        }, React.memo(RequestMeter)))
+        const preferences = positionPreferences()
+        ctx.inject(['configForms'], (child) => {
+          child.effect(() => preferences.attach(child.configForms.get(CONFIG_ENTRY)), 'request-meter: configuration form')
+          child.slots.inject('plugins.bundle.config', () => child.slots.register({
+            name: 'plugins.bundle.config', key: '@relaxcoder/dsh-request-meter', locale: NS,
+            inject: () => ({ preferences }),
+          }, React.memo(PositionSettings)))
+        })
+        ctx.effect(() => {
+          let position
+          let disposeSeat = () => {}
+          const update = () => {
+            const value = config.position?.getSnapshot()
+            const next = POSITIONS.includes(value) ? value : 'composer'
+            if (next === position) return
+            // Remove the old declaration wait and contribution BEFORE registering another.
+            disposeSeat()
+            position = next
+            const name = next === 'header' ? 'conversation.session.header.utilities' : 'conversation.composer.dock'
+            disposeSeat = ctx.slots.inject(name, () => ctx.slots.register({
+              name, id: 'request-meter', order: next === 'header' ? -20 : 2, locale: NS,
+              inject: (sessionId) => ({ position: next, preferences, hooks: { reading: sourceFor(sessionId) } }),
+            }, React.memo(RequestMeter)))
+          }
+          update()
+          const off = config.position?.subscribe(update) ?? (() => {})
+          return () => { off(); disposeSeat() }
+        }, 'request-meter: selected position')
       },
     }
   },

@@ -1,8 +1,8 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "type": "module",
-  "description": "Displays each model request's first-chunk latency and total time below the composer, with recent readings and output speed on click.",
+  "description": "Displays request latency below the composer or in the conversation header, with one saved position, recent readings and output speed on click.",
   "license": "MIT",
   "homepage": "https://github.com/Angry3D/dsh-plugins/tree/main/request-meter",
   "repository": {
@@ -46,11 +46,15 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-chat",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
   "engines": {
     "dsh": "^0.3.0-rc.1"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0"
   }
 }

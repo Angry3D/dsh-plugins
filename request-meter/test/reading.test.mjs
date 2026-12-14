@@ -182,9 +182,11 @@ let registration
 let runtimeDictionary
 const ctx = {
   effect(callback, label) {
-    if (label === 'request-meter: dictionaries') callback()
+    if (label === 'request-meter: dictionaries' || label === 'request-meter: selected position') callback()
     return () => {}
   },
+  // Settings is optional; these existing metric regressions exercise its absence.
+  inject() {},
   locale: {
     register(namespace, dictionary) {
       assert.equal(namespace, 'request-meter')
@@ -193,7 +195,7 @@ const ctx = {
     },
   },
   slots: {
-    inject(_name, callback) { callback() },
+    inject(_name, callback) { return callback() },
     register(options, component) {
       registration = { options, component }
       return () => {}
