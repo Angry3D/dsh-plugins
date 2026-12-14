@@ -2,10 +2,15 @@
 
 [中文](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/README.md) · **English**
 
-A DeepSeek Harness plugin that puts one reading under the composer and answers
-one question: how fast did this model request start?
+A DeepSeek Harness plugin that puts one reading pill below the composer or at
+the right of the conversation header and answers one question: how fast did this
+model request start? Below the composer remains the default. The two positions
+are mutually exclusive, so the pill is never shown twice.
 
 ![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://cdn.jsdelivr.net/npm/@relaxcoder/dsh-request-meter@0.2.3/docs/preview.png)
+
+The image shows the below-composer position. Changing position does not change
+the statistics or the recent-requests panel.
 
 - **While a request runs** — the first-chunk latency, then the running total.
 - **While it retries** — how long it has been waiting, counted from the first
@@ -17,9 +22,11 @@ one question: how fast did this model request start?
 - **On click** — the last ten requests, each with its first chunk, total time and
   output speed.
 
-Nothing is written to disk and no extra model call is made. Every figure is
-folded from the Session event window, which is what lets the reading survive a
-reload, a reconnect, and a session resumed from earlier history.
+No extra model call is made and nothing is written to the session log. Statistics
+are calculated and cached in memory, with no separate metric data saved; after
+a reload, reconnect or session resume, they are rebuilt from the loaded Session
+event window. **The host persists the position preference across restarts. The
+save layer follows the host's existing configuration override rules.**
 
 ## Install
 
@@ -33,8 +40,29 @@ It can also be installed from a local checkout, which is how it is developed:
 plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/request-meter
 ```
 
-The plugin appears in the dock row under the composer, at its right edge, and
-needs no configuration.
+By default, the plugin appears at the right edge of the dock row below the
+composer. No configuration is needed to start using it.
+
+## Choose the display position
+
+Open **Plugin management → Request readings details → Display settings**. Under
+**Capsule position**, select either **Below composer** or **Conversation header
+right**, then click **Save**. The pill moves to the chosen position when saving
+succeeds.
+
+You can also choose either position at the **bottom of the recent-requests
+panel**. This shortcut uses the same configuration and switches the pill
+immediately when the choice succeeds. The single `position` setting accepts only
+`composer` (below the composer, the default) or `header` (conversation header
+right). By default, it is shared by sessions in the current profile, not saved
+separately for each session. The save layer follows the host's existing
+configuration override rules, and the choice survives a restart.
+
+Only one pill is shown, in the selected position. If an embedded view does not
+provide a header slot, selecting the header position leaves the pill absent in
+that view; it does not fall back to below the composer. Narrow screens may show
+an abbreviated reading. The full information remains available in the popover
+and accessible labels (aria).
 
 ## How the numbers are measured
 
@@ -56,8 +84,9 @@ leaves the normal range, so a normal request stays quiet.
   them cannot move the figure, so the pill and the list always agree; loading
   earlier history leaves it unchanged. A request whose first chunk was never
   measured is skipped rather than counted as zero.
-- **The reading is hidden until a request completes**, and the space it occupies
-  stays reserved so the neighbouring dock pills never move.
+- **When there are no readings yet**, below-composer mode hides the pill but
+  reserves its existing space to avoid shifting neighbouring pills. Header mode
+  renders nothing and leaves no blank space.
 - **A retry that never produces output keeps counting.** That is deliberate: the
   figure is the time spent waiting, not the time spent generating.
 - **One reading per model call.** A turn that calls tools several times shows the
@@ -67,14 +96,21 @@ leaves the normal range, so a normal request stays quiet.
 
 ```bash
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/reading.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/position.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/config.test.mjs
 ```
 
-The suite drives the bundled client module with synthetic Session events, with no
-browser and no React renderer. It needs the Electron binary that ships with DSH,
-because it resolves DSH packages from inside `app.asar`.
+The readings test drives the client module with synthetic Session events; the
+position test checks mutually exclusive registrations and settings lifecycles.
+Neither needs a browser or a React renderer, and neither is a visual-layout test.
+The configuration test uses the real Schema, preferring package dependencies.
+In DSH Desktop, with `DSH_INSTALL_DIR` pointing to the host installation directory,
+it can borrow the installed Schema through the bundled Electron binary's
+ASAR-aware loading, without installing a temporary copy.
 
-A plain source edit applies after the plugin reloads. A change to
-`cordis.patch.yml` or to `package.json` needs a reinstall.
+During local linked development, source edits apply after the plugin reloads.
+Changes to `cordis.patch.yml` or `package.json` require reassembling the plugin;
+new dependencies also need to be installed.
 
 The full guide is the [English detail page](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/docs/DETAIL.en.md), with a
 [中文详情](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/docs/DETAIL.zh.md) companion.
