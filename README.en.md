@@ -14,7 +14,7 @@ reloads.
 | Package | Default | What it does | Docs |
 |---|---|---|---|
 | [`session-manager`](session-manager/) | on | Settings page to filter, archive, restore, and permanently delete archived Sessions; also a delete entry in the Session row menu | [EN](session-manager/docs/DETAIL.en.md) · [中文](session-manager/docs/DETAIL.zh.md) |
-| [`request-meter`](request-meter/) | on | A pill under the composer: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with output speed on click | [README](request-meter/README.md) |
+| [`request-meter`](request-meter/) | on | A reading pill below the composer or at the right of the conversation header: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with TPS on click | [README](request-meter/README.md) |
 | [`trellis-workflow-state`](trellis-workflow-state/) | on | Per-turn Trellis workflow snapshots and `trellis_dispatch` role dispatch inside projects initialized with `trellis init --dsh` | [EN](trellis-workflow-state/docs/DETAIL.en.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
 | [`mastergo-mcp`](mastergo-mcp/) | off | Connects MasterGo's design MCP server; the access token is read from the credential store | [EN](mastergo-mcp/docs/DETAIL.en.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 

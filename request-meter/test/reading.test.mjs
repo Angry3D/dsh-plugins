@@ -33,6 +33,9 @@ function fakeRequire(name) {
         return [initial, () => {}]
       },
       useEffect() { return undefined },
+      // The position switch subscribes to the Host's form; there is no store here,
+      // so the stub reads the current snapshot and never re-renders.
+      useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
       useRef() { return { current: null } },
       useId() { return ':r0:' },
     }
@@ -523,7 +526,35 @@ assert.deepEqual(flowRows[0].slice(1, 3), ['1.0s', '5.0s'], 'newest row first')
 assert.match(flowRows[0][0], /^\d{2}:\d{2}:\d{2}$/, 'a fresh request reads as its wall clock')
 assert.equal(flowRows.length, 10)
 // The oldest remembered request still closes the table with its own dash.
-assert.deepEqual(flowRows.at(-1).slice(1), ['1.2s', '5.0s', '— tps'])
+assert.deepEqual(flowRows.at(-1).slice(1), ['1.2s', '5.0s', '—'])
+
+// ---- the dialog keeps ten rows, never eleven ------------------------------
+// The row still in flight is one of the ten, not an extra one stacked on top.
+// Otherwise the card grows a line when a request starts and loses it when the
+// request ends, and the whole panel jumps under the reader's eye.
+const withLive = (phase, extra = {}) => render({
+  visible: true, phase, firstMs: null, totalMs: null, stats: flowView.stats, history: flowView.history, ...extra,
+})
+const liveRows = rowCells(withLive('waiting', { totalMs: 100 }))
+assert.equal(liveRows.length, 10, 'ten rows while a request is running, not eleven')
+assert.equal(liveRows[0][0], '请求中', 'the live row is on top')
+assert.deepEqual(liveRows[9], flowRows[8], 'the oldest completed row steps aside while a request runs')
+assert.ok(texts(panelOf(withLive('waiting', { totalMs: 100 }))).join('').includes('最近 10 次请求'),
+  'the title counts the rows it shows, not the history behind them')
+assert.equal(rowCells(withLive('streaming', { firstMs: 800, totalMs: 3400 })).length, 10,
+  'streaming holds the same ten rows')
+assert.equal(rowCells(withLive('retry', { totalMs: 5200 })).length, 10,
+  'retrying holds the same ten rows')
+// Once the request settles, its row is a completed one and the oldest comes back:
+// still ten rows, so the height never changes across the whole cycle.
+assert.equal(rowCells(withLive('done', { firstMs: 800, totalMs: 3400 })).length, 10)
+assert.equal(rowCells(withLive('summary')).length, 10)
+// A short history is not padded: the live row simply joins it, and the title
+// counts what is on screen.
+const shortHistory = flowView.history.slice(0, 3)
+const shortLive = render({ visible: true, phase: 'waiting', firstMs: null, totalMs: 100, stats: flowView.stats, history: shortHistory })
+assert.equal(rowCells(shortLive).length, 4)
+assert.ok(texts(panelOf(shortLive)).join('').includes('最近 4 次请求'))
 
 // ---- time labels ----------------------------------------------------------
 // Inside the window a request reads as its clock (ten coarse ages would all say
@@ -560,7 +591,7 @@ const headView = {
   history: [{ firstMs: 800, totalMs: 3400, tokens: 200, at: Date.now() }],
 }
 assert.deepEqual(collect(panelOf(render(headView)), node => node.props?.className === 'request-meter__head')
-  .map(head => texts(head)), [['', '', '首字', '总', '速度']])
+  .map(head => texts(head)), [['', '', '首字', '总', 'TPS']])
 
 // The heading labels are measured against the values' columns, so heading and
 // rows must feed the same tracks: same count, same order, every row.
@@ -595,16 +626,16 @@ const speedView = {
 }
 const speedRows = collect(panelOf(render(speedView)), node => node.props?.className === 'request-meter__row')
 assert.deepEqual(rowCells(render(speedView)).map(cells => cells.slice(1)), [
-  ['0.8s', '3.4s', '80 tps'],
-  ['1.0s', '3.0s', '4.0 tps'],
-  ['1.2s', '1.3s', '450 tps'],
-  ['0.9s', '0.9s', '— tps'],
-  ['0.9s', '1.0s', '— tps'],
-  ['0.9s', '1.0s', '9990 tps'],
-  ['0.8s', '3.4s', '— tps'],
-  ['3.4s', '3.4s', '— tps'],
+  ['0.8s', '3.4s', '80'],
+  ['1.0s', '3.0s', '4.0'],
+  ['1.2s', '1.3s', '450'],
+  ['0.9s', '0.9s', '—'],
+  ['0.9s', '1.0s', '—'],
+  ['0.9s', '1.0s', '9990'],
+  ['0.8s', '3.4s', '—'],
+  ['3.4s', '3.4s', '—'],
   // No first chunk at all: the column keeps its shape and shows a dash.
-  ['—', '2.0s', '— tps'],
+  ['—', '2.0s', '—'],
 ])
 // Minute-scale durations stay in the same register: `m` minutes, zero-padded
 // seconds (as `1分00秒` was), no CJK — and the rate keeps dividing by the same
@@ -613,9 +644,13 @@ assert.deepEqual(rowCells(render({
   visible: true, phase: 'summary', firstMs: null, totalMs: null, stats: null,
   history: [speedRow(60000, 120000, 4800), speedRow(90000, 754000, 453)],
 })).map(cells => cells.slice(1)), [
-  ['1m00s', '2m00s', '80 tps'],
-  ['1m30s', '12m34s', '0.7 tps'],
+  ['1m00s', '2m00s', '80'],
+  ['1m30s', '12m34s', '0.7'],
 ])
+// The unit is named once, in the heading. No cell repeats it: a column of bare
+// numbers under `TPS` reads as a column, not as ten copies of the same suffix.
+assert.ok(rowCells(render(speedView)).every(cells => cells.every(cell => !/tps/i.test(cell))),
+  'cells carry bare numbers; the heading carries the unit')
 // The dash is quiet, not alarming: it is a missing measurement, not a failure.
 assert.equal(speedRows.filter(row => collect(row, node => node.props?.className?.split(' ').includes('request-meter__unmeasured')).length === 1).length, 5)
 assert.equal(collect(speedRows[0], node => node.props?.className?.split(' ').includes('request-meter__unmeasured')).length, 0)
@@ -664,7 +699,7 @@ counted.append(entry('assistant/live-chunk', countedBase + 10800, {
 }, 'transient'))
 counted.settle(settlement(1, 2, countedBase + 10000, 800, 3400, { outputTokens: 104 }), 'a2')
 assert.equal(countedView.history[0].tokens, 104, 'the message event repeats the count')
-assert.deepEqual(rowCells(render(countedView)).map(row => row[3]), ['40 tps', '80 tps'],
+assert.deepEqual(rowCells(render(countedView)).map(row => row[3]), ['40', '80'],
   'each remembered request keeps its own rate, newest first')
 
 // ---- taking over a request already in flight ------------------------------
@@ -909,7 +944,7 @@ function openSession(source, id) {
     const expected = [{ firstMs: 800, totalMs: 5000, tokens: 200, at: t + 5000 }]
     assert.deepEqual(session.view().history, expected, 'failed-attempt output survives a history replay')
     assert.deepEqual(session.view().stats, { count: 1, medianMs: 800 }, 'attempts are not extra requests')
-    assert.deepEqual(rowCells(render(session.view()))[0].slice(1), ['0.8s', '5.0s', '48 tps'])
+    assert.deepEqual(rowCells(render(session.view()))[0].slice(1), ['0.8s', '5.0s', '48'])
     source.replace(entries)
     assert.deepEqual(session.view().history, expected, 'rebaseline keeps the original first chunk')
     assert.deepEqual(session.view().stats, { count: 1, medianMs: 800 })
@@ -1085,8 +1120,8 @@ function openSession(source, id) {
       { firstMs: null, totalMs: 2000, tokens: null, at: now - 2 * 3600000 },
     ] }, dictionary)
     assert.equal(panelOf(populated).props['aria-label'], dictionary.panelTitle.replace('{count}', '2'))
-    assert.deepEqual(rowCells(populated)[0], [dictionary.minutesAgo.replace('{count}', '45'), '0.8s', '5.0s', '48 tps'])
-    assert.deepEqual(rowCells(populated)[1], [dictionary.hoursAgo.replace('{count}', '2'), '—', '2.0s', '— tps'])
+    assert.deepEqual(rowCells(populated)[0], [dictionary.minutesAgo.replace('{count}', '45'), '0.8s', '5.0s', '48'])
+    assert.deepEqual(rowCells(populated)[1], [dictionary.hoursAgo.replace('{count}', '2'), '—', '2.0s', '—'])
     assert.equal(collect(populated, node => node.props?.className === 'request-meter__hint')[0].props['aria-label'], dictionary.tpsHint)
     assert.deepEqual(collect(populated, node => node.props?.className === 'request-meter__head').map(head => texts(head)),
       [['', '', dictionary.first, dictionary.total, dictionary.tpsHead]])

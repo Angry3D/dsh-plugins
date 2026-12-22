@@ -106,19 +106,24 @@ window.__ModuleLoader__.load({
         panelTitle: '最近 {count} 次请求',
         panelEmpty: '还没有完成的请求',
         live: '进行中',
-        tpsHead: '速度',
+        // The heading names the unit once; the cells below it carry bare numbers,
+        // so a column of ten figures reads as a column and not as ten repetitions
+        // of "tps". It stays untranslated on purpose: TPS is the unit's name, and
+        // both languages spell it the same way.
+        tpsHead: 'TPS',
         minutesAgo: '{count} 分钟前',
         hoursAgo: '{count} 小时前',
         unitSecond: '秒',
         unitMinute: '分',
-        tps: '{value} tps',
-        tpsUnknown: '— tps',
-        tpsHint: '— tps：缺少用量或有效生成时段，速度不可测',
+        tpsUnknown: '—',
+        tpsHint: '—：缺少用量或有效生成时段，TPS 不可测',
         displaySettings: '显示设置',
         positionLabel: '胶囊位置',
         composerPosition: '输入框下方',
         headerPosition: '对话顶部右侧',
         positionHint: '只在所选位置显示，保存后应用于当前配置下的所有会话。',
+        moveToComposer: '移到输入框下方',
+        moveToHeader: '移到对话顶部右侧',
         save: '保存',
         saving: '正在保存…',
         saved: '已保存',
@@ -138,19 +143,20 @@ window.__ModuleLoader__.load({
         panelTitle: 'Last {count} requests',
         panelEmpty: 'No completed requests yet',
         live: 'running',
-        tpsHead: 'speed',
+        tpsHead: 'TPS',
         minutesAgo: '{count}m ago',
         hoursAgo: '{count}h ago',
         unitSecond: 's',
         unitMinute: 'm',
-        tps: '{value} tps',
-        tpsUnknown: '— tps',
-        tpsHint: '— tps: missing usage or a usable generation window; speed unavailable',
+        tpsUnknown: '—',
+        tpsHint: '—: missing usage or a usable generation window; TPS unavailable',
         displaySettings: 'Display settings',
         positionLabel: 'Capsule position',
         composerPosition: 'Below composer',
         headerPosition: 'Conversation header right',
         positionHint: 'Show in one position only. Saving applies to all sessions in this profile.',
+        moveToComposer: 'Move below the composer',
+        moveToHeader: 'Move to the right of the conversation header',
         save: 'Save',
         saving: 'Saving…',
         saved: 'Saved',
@@ -166,6 +172,19 @@ window.__ModuleLoader__.load({
     function fill(template, values) {
       return String(template).replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole))
     }
+
+    /**
+     * What the switch reads when this deployment has no settings provider at all.
+     * Frozen and silent, so it is safe as an always-on subscription and never
+     * claims a position it cannot write.
+     */
+    const NO_PREFERENCES_VALUE = Object.freeze({ status: 'unavailable', value: undefined, revision: undefined, writable: false })
+    const NO_PREFERENCES = Object.freeze({
+      // The same object every time: a snapshot that changes identity on every read
+      // would re-render forever under the host's store.
+      getSnapshot: () => NO_PREFERENCES_VALUE,
+      subscribe: () => () => {},
+    })
 
     /** The Host owns accepted values and persistence; this bridge only follows its shared form. */
     function positionPreferences() {
@@ -202,8 +221,12 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** One form adapter for the staged details page and the immediate popup shortcut. */
-    function PositionSettings({ preferences, t, compact = false }) {
+    /**
+     * The details page form: pick a position, then save. Deliberately staged —
+     * this is the page a reader lands on when they want to understand the setting,
+     * so it explains the choice and names both positions in full.
+     */
+    function PositionSettings({ preferences, t }) {
       const snapshot = React.useSyncExternalStore(preferences.subscribe, preferences.getSnapshot, preferences.getSnapshot)
       const accepted = snapshot.value?.position
       const ready = snapshot.status === 'ready' && POSITIONS.includes(accepted)
@@ -249,14 +272,6 @@ window.__ModuleLoader__.load({
         className: 'request-meter__settingsStatus',
         role: feedback?.error ? 'alert' : 'status',
       }, status)
-      if (compact) return h('div', { className: 'request-meter__shortcut' }, [
-        h('label', { key: 'label', htmlFor: id }, t('positionLabel')),
-        h('select', {
-          key: 'select', id, value: ready ? accepted : 'composer', disabled,
-          onChange: (event) => { void save(event.target.value, snapshot.revision) },
-        }, POSITIONS.map(position => h('option', { key: position, value: position }, positionName(position)))),
-        message,
-      ])
       return h('form', {
         className: 'request-meter__settings',
         onSubmit: (event) => { event.preventDefault(); void save(chosen, draft?.revision ?? snapshot.revision) },
@@ -390,6 +405,32 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The position switch's glyph: the conversation header's top edge, and one
+     * arrow that points where the press sends the pill.
+     *
+     * The bar never moves — it is the header, and the header stays at the top of
+     * the conversation whatever the pill is doing. Only the arrow flips: up means
+     * "into the header", down means "out of it, back under the composer". A single
+     * arrow rather than a swap pair, because in any one moment only one of the two
+     * directions is the truth, and an icon that always shows both says nothing.
+     */
+    function PositionIcon({ up }) {
+      const stroke = { stroke: 'currentColor', strokeWidth: 1.3 }
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true, fill: 'none',
+        'data-arrow': up ? 'up' : 'down',
+      },
+      h('path', { d: 'M3.2 3.4h9.6', ...stroke, strokeLinecap: 'round' }),
+      // The shaft keeps its span in both directions, so the glyph occupies the
+      // same box either way and the button never nudges the row it sits in.
+      h('path', { d: up ? 'M8 13.6V7.2' : 'M8 7.2V13.6', ...stroke, strokeLinecap: 'round' }),
+      h('path', {
+        d: up ? 'M5 10.2 8 7.2l3 3' : 'M5 10.6 8 13.6l3-3',
+        ...stroke, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+    }
+
+    /**
      * Whether one stream chunk is the model's first output token.
      * Mirrors the Host's own latency predicate so both sides agree.
      */
@@ -475,9 +516,9 @@ window.__ModuleLoader__.load({
      * Format one duration: tenths below a minute, then minutes and seconds.
      *
      * The units are a parameter because the two surfaces read in different
-     * registers. The list's figures sit in a column beside `tps`, so they use the
-     * short English forms (`8.2s`, `1m30s`) whatever the UI language; the pill's
-     * figures are glued to Chinese labels (`首字`, `总`) and keep `秒`/`分`.
+     * registers. The list's figures sit under English column headings (`TPS`), so
+     * they use the short forms (`8.2s`, `1m30s`) whatever the UI language; the
+     * pill's figures are glued to Chinese labels (`首字`, `总`) and keep `秒`/`分`.
      */
     function formatDuration(ms, unitSecond, unitMinute) {
       const clamped = Math.max(0, ms === null || ms === undefined ? 0 : ms)
@@ -492,7 +533,7 @@ window.__ModuleLoader__.load({
       return Math.floor(whole / 60) + unitMinute + String(whole % 60).padStart(2, '0') + unitSecond
     }
 
-    /** The list reads in the table's own register: English units, like `tps`. */
+    /** The list reads in the table's own register: English units, under `TPS`. */
     const LIST_SECOND = 's'
     const LIST_MINUTE = 'm'
 
@@ -978,10 +1019,24 @@ window.__ModuleLoader__.load({
 
       const [open, setOpen] = React.useState(false)
       const [placement, setPlacement] = React.useState(null)
+      // A refused position switch. Held here rather than in the switch, because
+      // the sentence goes under the dialog's rule, where there is room for it.
+      const [positionFailure, setPositionFailure] = React.useState(null)
+      const [positionPending, setPositionPending] = React.useState(false)
+      // Always subscribed, because hooks cannot be conditional. Without a settings
+      // provider the frozen NO_PREFERENCES snapshot reports "unavailable", which
+      // is exactly what the switch should say when it has nothing to write to.
+      const preferencesSource = preferences ?? NO_PREFERENCES
+      const positionPreferencesSnapshot = React.useSyncExternalStore(
+        preferencesSource.subscribe,
+        preferencesSource.getSnapshot,
+        preferencesSource.getSnapshot,
+      )
       const rootRef = React.useRef(null)
       const panelRef = React.useRef(null)
       const pillRef = React.useRef(null)
       const focusOnOpen = React.useRef(false)
+      const positionBusy = React.useRef(false)
       const panelId = React.useId()
 
       useDismissOnOutsidePointer(rootRef, panelRef, open && visible, setOpen)
@@ -998,6 +1053,10 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!visible && open) setOpen(false)
       }, [visible, open])
+      React.useEffect(() => {
+        // A reopened dialog is a fresh attempt, not a continuation of the last one.
+        if (!open) setPositionFailure(null)
+      }, [open])
       React.useEffect(() => {
         if (!open || !focusOnOpen.current) return
         focusOnOpen.current = false
@@ -1133,7 +1192,9 @@ window.__ModuleLoader__.load({
       // One row per request, four columns. The whole list is a single grid with
       // `display: contents` rows, so the columns line up across every row without
       // magic widths: the labels that used to sit inside each reading now appear
-      // once, in the heading row, and each cell carries only a value and its unit.
+      // once, in the heading row, and each cell carries only a value — and, where
+      // the value is not self-explaining, its unit. TPS is named in the heading,
+      // so its cells stay bare numbers under it.
       const durationCell = (value) => (value === null || value === undefined
         ? '—'
         : formatDuration(value, LIST_SECOND, LIST_MINUTE))
@@ -1153,12 +1214,13 @@ window.__ModuleLoader__.load({
           h('span', {
             key: 'speed',
             className: measured && rate === null ? 'request-meter__cell request-meter__unmeasured' : 'request-meter__cell',
-          }, measured ? (rate === null ? t('tpsUnknown') : fill(t('tps'), { value: formatTps(rate) })) : ''),
+          }, measured ? (rate === null ? t('tpsUnknown') : formatTps(rate)) : ''),
         ])
       }
 
       const panelRows = []
-      if (!summary && visible && (waiting || retrying || streaming)) {
+      const liveRow = !summary && visible && (waiting || retrying || streaming)
+      if (liveRow) {
         panelRows.push(waiting || retrying
           // The phase word takes the time column, so the elapsed figure keeps its
           // own column instead of being glued to the word.
@@ -1167,7 +1229,14 @@ window.__ModuleLoader__.load({
           : rowNode('live', t('live'), firstMs, totalMs, null, false))
       }
       const now = Date.now()
-      for (let index = 0; index < history.length; index += 1) {
+      // The dialog promises ten rows, so it keeps exactly ten of them: the row
+      // still in flight is one of the ten, not an eleventh stacked on top. A
+      // request starting or ending then swaps which row is on top without
+      // adding or removing a line, and the card no longer changes height while
+      // it is being read. While a request runs the oldest completed row steps
+      // aside; it is back the moment the live row becomes a completed one.
+      const historyShown = liveRow ? HISTORY_LIMIT - 1 : HISTORY_LIMIT
+      for (let index = 0; index < history.length && index < historyShown; index += 1) {
         const item = history[index]
         panelRows.push(rowNode(`row-${index}`, timeLabel(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true))
       }
@@ -1209,6 +1278,50 @@ window.__ModuleLoader__.load({
         tabIndex: 0,
       }, h(QuestionIcon)))
 
+      /**
+       * The position switch in the dialog's header.
+       *
+       * A toggle rather than a menu because the setting has exactly two
+       * mutually exclusive values. The select it replaces spent a labelled row at
+       * the foot of the list — on an action nobody takes twice — and still needed
+       * a decision before the press. This costs the header row nothing and takes
+       * one press, because there is only one other place to go.
+       */
+      const nextPosition = position === 'composer' ? 'header' : 'composer'
+      const positionReady = positionPreferencesSnapshot.status === 'ready'
+        && positionPreferencesSnapshot.writable
+        && POSITIONS.includes(positionPreferencesSnapshot.value?.position)
+      const toggleLabel = positionPreferencesSnapshot.status === 'loading'
+        ? t('settingsLoading')
+        : !positionReady
+          ? (positionPreferencesSnapshot.status === 'unavailable' ? t('settingsUnavailable') : t('settingsReadonly'))
+          : nextPosition === 'header' ? t('moveToHeader') : t('moveToComposer')
+      const switchPosition = async () => {
+        if (positionBusy.current || !positionReady || preferences === undefined) return
+        positionBusy.current = true
+        setPositionPending(true)
+        setPositionFailure(null)
+        try {
+          const ok = await preferences.save(nextPosition, positionPreferencesSnapshot.revision)
+          // A success needs no words: the pill leaves for the other position and
+          // that motion is the confirmation. Only a refusal has to be explained.
+          if (!ok) setPositionFailure(t('saveRefused'))
+        } catch (error) {
+          setPositionFailure(fill(t('saveFailed'), { reason: error instanceof Error ? error.message : String(error) }))
+        } finally {
+          positionBusy.current = false
+          setPositionPending(false)
+        }
+      }
+      const positionToggle = preferences === undefined ? null : h(Tooltip, { key: 'position', label: toggleLabel }, h('button', {
+        type: 'button',
+        className: 'request-meter__toggle',
+        onClick: () => { void switchPosition() },
+        disabled: !positionReady || positionPending,
+        'aria-label': toggleLabel,
+        'data-request-meter-toggle': nextPosition,
+      }, h(PositionIcon, { up: nextPosition === 'header' })))
+
       const panel = open && visible && placement !== null
         ? ReactDOM.createPortal(h('div', {
           ref: panelRef,
@@ -1216,7 +1329,7 @@ window.__ModuleLoader__.load({
           tabIndex: -1,
           className: 'request-meter__panel',
           role: 'dialog',
-          'aria-label': fill(t('panelTitle'), { count: history.length }),
+          'aria-label': fill(t('panelTitle'), { count: panelRows.length }),
           style: {
             right: `${placement.right}px`, top: placement.top === null ? undefined : `${placement.top}px`,
             bottom: placement.bottom === null ? undefined : `${placement.bottom}px`,
@@ -1227,10 +1340,22 @@ window.__ModuleLoader__.load({
             // The heading names the list only. The session median lives in the
             // pill and its tooltip, where the words that explain it live too.
             h('span', { key: 'label', className: 'request-meter__titleLabel' },
-              [CLOCK, fill(t('panelTitle'), { count: history.length })]),
-            hint,
+              [CLOCK, fill(t('panelTitle'), { count: panelRows.length })]),
+            h('span', { key: 'actions', className: 'request-meter__titleActions' }, [
+              // The position switch sits here, in a row the dialog already pays
+              // for, so the list keeps the height a labelled control used to take.
+              positionToggle,
+              hint,
+            ]),
           ]),
           h('div', { key: 'rule', className: 'request-meter__titleRule', 'aria-hidden': true }),
+          // Only a refused save has anything to say. Nothing is reserved for it:
+          // the row appears with the error and leaves with it.
+          positionFailure === null ? null : h('div', {
+            key: 'positionFailure',
+            className: 'request-meter__panelAlert',
+            role: 'alert',
+          }, positionFailure),
           panelRows.length > 0
             ? h('div', { key: 'table', className: 'request-meter__table' }, [
               h('div', { key: 'head', className: 'request-meter__head' }, [
@@ -1245,7 +1370,6 @@ window.__ModuleLoader__.load({
               panelRows,
             ])
             : h('div', { key: 'empty', className: 'request-meter__empty' }, t('panelEmpty')),
-          preferences === undefined ? null : h(PositionSettings, { key: 'position', compact: true, preferences, t }),
         ]), document.body)
         : null
 
@@ -1398,16 +1522,29 @@ window.__ModuleLoader__.load({
 .request-meter__head .request-meter__cell { color: var(--dsw-alias-label-tertiary); }
 .request-meter__time { color: var(--dsw-alias-label-tertiary); }
 .request-meter__empty { color: var(--dsw-alias-label-tertiary); }
-.request-meter__shortcut {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.request-meter__titleActions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+/* The position switch. Sized to the 14px glyph it holds, so the header row keeps
+   the height it had before the switch existed: the whole control costs the title
+   line nothing, which is the point of moving it out of the list. */
+.request-meter__toggle {
+  display: inline-flex;
   align-items: center;
-  gap: 8px 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
 }
-.request-meter__shortcut select { min-width: 0; max-width: 100%; }
+.request-meter__toggle:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.request-meter__toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.request-meter__toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.request-meter__toggle svg { width: 14px; height: 14px; }
+.request-meter__panelAlert { margin-bottom: 10px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 .request-meter__settings {
   max-width: 560px;
   color: var(--dsw-alias-label-primary);
@@ -1420,8 +1557,7 @@ window.__ModuleLoader__.load({
 .request-meter__settings fieldset label { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
 .request-meter__settings input { accent-color: var(--dsw-alias-brand-primary); }
 .request-meter__settingsHint { color: var(--dsw-alias-label-tertiary); margin: 12px 0; }
-.request-meter__settings button,
-.request-meter__shortcut select {
+.request-meter__settings button {
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   padding: 5px 10px;
@@ -1430,11 +1566,9 @@ window.__ModuleLoader__.load({
   font: inherit;
 }
 .request-meter__settings button { cursor: pointer; }
-.request-meter__settings button:disabled,
-.request-meter__shortcut select:disabled { opacity: 0.5; cursor: not-allowed; }
-.request-meter__settings button:focus-visible,
-.request-meter__shortcut select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-.request-meter__settingsStatus { grid-column: 1 / -1; color: var(--dsw-alias-label-tertiary); margin-top: 8px; overflow-wrap: anywhere; }
+.request-meter__settings button:disabled { opacity: 0.5; cursor: not-allowed; }
+.request-meter__settings button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.request-meter__settingsStatus { color: var(--dsw-alias-label-tertiary); margin-top: 8px; overflow-wrap: anywhere; }
 .request-meter__settingsStatus[role='alert'] { color: var(--dsw-alias-state-error-primary); }
 `.trim()
 

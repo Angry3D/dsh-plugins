@@ -20,7 +20,7 @@ the statistics or the recent-requests panel.
   Median, not mean, so one unusually slow request does not become "what I
   usually wait".
 - **On click** — the last ten requests, each with its first chunk, total time and
-  output speed.
+  output speed in TPS (tokens per second).
 
 No extra model call is made and nothing is written to the session log. Statistics
 are calculated and cached in memory, with no separate metric data saved; after
@@ -50,13 +50,16 @@ Open **Plugin management → Request readings details → Display settings**. Un
 right**, then click **Save**. The pill moves to the chosen position when saving
 succeeds.
 
-You can also choose either position at the **bottom of the recent-requests
-panel**. This shortcut uses the same configuration and switches the pill
-immediately when the choice succeeds. The single `position` setting accepts only
-`composer` (below the composer, the default) or `header` (conversation header
-right). By default, it is shared by sessions in the current profile, not saved
-separately for each session. The save layer follows the host's existing
-configuration override rules, and the choice survives a restart.
+You can also open the pill and press the switch at the **right of the
+recent-requests panel's header** — a top edge with one arrow pointing at the
+target position — to move it to the other position in one press. It reads and
+writes the same configuration as the details page, and the pill moves as soon as
+the switch succeeds. The single
+`position` setting accepts only `composer` (below the composer, the default) or
+`header` (conversation header right). By default, it is shared by sessions in the
+current profile, not saved separately for each session. The save layer follows
+the host's existing configuration override rules, and the choice survives a
+restart.
 
 Only one pill is shown, in the selected position. If an embedded view does not
 provide a header slot, selecting the header position leaves the pill absent in
@@ -70,7 +73,7 @@ and accessible labels (aria).
 |---|---|---|
 | First chunk | `step/start` → the first non-empty text, reasoning or tool-argument fragment | When the live frame was missed (a reconnect, or taking over a running request), the durable assistant stream is used instead |
 | Total | `step/start` → `assistant/message` | One model call. Tool execution is not included, so a turn with several steps produces several readings |
-| Speed | Output tokens ÷ (total − first chunk) | Shown as `— tps` when there is no usage report, no positive generation window, or the quotient exceeds 9999 |
+| TPS | Output tokens ÷ (total − first chunk) | The unit is in the column heading, so cells hold bare numbers; `—` when unmeasurable (no usage report, no positive generation window, or the quotient exceeds 9999) |
 
 Both boundaries come from the same fold the host's own session statistics use.
 

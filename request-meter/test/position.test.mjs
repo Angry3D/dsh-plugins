@@ -196,7 +196,7 @@ assert.equal(dockState.states[1].top, null)
 assert.equal(dockState.states[1].bottom, 88)
 header.dispose()
 
-// Staged page and immediate shortcut share the same form and revision-fenced mutation path.
+// Staged page and the panel's one-press switch share the form and revision fence.
 const editor = runtime()
 const page = editor.active.get(PAGE)
 const editorProps = page.options.inject()
@@ -209,13 +209,39 @@ pageTree.props.onSubmit({ preventDefault() {} })
 await settle()
 assert.deepEqual(editor.calls[0], { ops: [{ op: 'set', path: ['position'], value: 'header' }], revision: 1 })
 assert.ok(editor.active.has(HEADER))
-let shortcut = editor.render(page.component, { ...editorProps, compact: true })
-const select = nodes(shortcut, node => node.type === 'select')[0]
-select.props.onChange({ target: { value: 'composer' } })
-select.props.onChange({ target: { value: 'header' } })
+
+// The switch is one press in the dialog header: no select, no Save, and it offers
+// the position the pill is NOT in. The list keeps the height a labelled row cost.
+const anchorRect = { current: { getBoundingClientRect: () => ({ top: 720, bottom: 744, right: 950 }) } }
+const waiting = { ...idle, visible: true, phase: 'waiting', totalMs: 100 }
+const openPanel = (name, state) => {
+  const entry = editor.active.get(name)
+  const props = { ...entry.options.inject('session-1'), useReading: () => waiting }
+  const draw = () => editor.render(entry.component, props, state)
+  nodes(draw(), node => node.type === 'button')[0].props.onClick()
+  return draw
+}
+const switchOf = tree => nodes(tree, node => node.props?.['data-request-meter-toggle'])[0]
+
+const switchState = { states: [], refs: [anchorRect] }
+let draw = openPanel(HEADER, switchState)
+let tree = draw()
+assert.equal(nodes(tree, node => node.type === 'select').length, 0, 'no select in the dialog')
+assert.equal(switchOf(tree).props['data-request-meter-toggle'], 'composer', 'the header switch offers the composer')
+assert.equal(switchOf(tree).props['aria-label'], '移到输入框下方')
+assert.equal(switchOf(tree).kids[0].props.up, false, 'at the header the arrow points down, out of it')
+switchOf(tree).props.onClick()
+switchOf(tree).props.onClick()
 await settle()
-assert.equal(editor.calls.length, 2, 'busy guard suppresses a duplicate click')
+assert.equal(editor.calls.length, 2, 'busy guard suppresses a duplicate press')
+assert.deepEqual(editor.calls[1], { ops: [{ op: 'set', path: ['position'], value: 'composer' }], revision: 2 })
 assert.ok(editor.active.has(DOCK))
+
+// The same glyph tells the other truth from the composer: the arrow points up.
+draw = openPanel(DOCK, { states: [], refs: [anchorRect] })
+tree = draw()
+assert.equal(switchOf(tree).props['data-request-meter-toggle'], 'header')
+assert.equal(switchOf(tree).kids[0].props.up, true, 'below the composer the arrow points up, into the header')
 
 // A stale draft is not silently overwritten and refusal retains the accepted location.
 const staleState = { states: [], refs: [] }
@@ -231,19 +257,22 @@ assert.ok(editor.active.has(DOCK))
 pageTree = editor.render(page.component, editorProps, staleState)
 assert.equal(nodes(pageTree, node => node.props?.role === 'alert').length, 1)
 
-// Network errors and read-only/loading/unavailable states are honest and leave the position unchanged.
+// A refused switch explains itself under the rule and leaves the pill where it is.
 editor.form.mutate = async () => { throw new Error('Connection lost') }
-const failedState = { states: [], refs: [] }
-shortcut = editor.render(page.component, { ...editorProps, compact: true }, failedState)
-nodes(shortcut, node => node.type === 'select')[0].props.onChange({ target: { value: 'header' } })
+const failedState = { states: [], refs: [anchorRect] }
+draw = openPanel(DOCK, failedState)
+switchOf(draw()).props.onClick()
 await settle()
-shortcut = editor.render(page.component, { ...editorProps, compact: true }, failedState)
-assert.match(nodes(shortcut, node => node.props?.role === 'alert')[0].kids[0], /Connection lost/)
+tree = draw()
+assert.match(nodes(tree, node => node.props?.role === 'alert')[0].kids[0], /Connection lost/)
 assert.ok(editor.active.has(DOCK))
+
+// Loading, read-only and unavailable configurations disable the switch instead of
+// guessing; it still says which position it would move to.
 for (const patch of [{ writable: false }, { status: 'loading' }, { status: 'unavailable' }]) {
   editor.form.publish(patch)
-  shortcut = editor.render(page.component, { ...editorProps, compact: true })
-  assert.equal(nodes(shortcut, node => node.type === 'select')[0].props.disabled, true)
+  draw = openPanel(DOCK, { states: [], refs: [anchorRect] })
+  assert.equal(switchOf(draw()).props.disabled, true)
 }
 editor.dispose()
 const withoutSettings = runtime({ settings: false })

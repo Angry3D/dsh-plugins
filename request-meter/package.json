@@ -1,6 +1,6 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Displays request latency below the composer or in the conversation header, with one saved position, recent readings and output speed on click.",
   "license": "MIT",

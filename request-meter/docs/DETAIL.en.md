@@ -16,7 +16,10 @@ never shown twice. The image above shows the below-composer position.
 | Nothing measured yet | below-composer mode hides the pill but reserves its existing space; header mode renders nothing and leaves no blank space |
 
 Click the pill, or press Enter while it has focus, for the last ten requests —
-each with its first chunk, total time and output speed.
+each with its first chunk, total time and TPS (tokens per second).
+
+While a request is in flight its row sits on top and counts as one of the ten: the
+list always has ten rows, so it does not change height when a request starts or ends.
 
 ## Reading the numbers
 
@@ -24,7 +27,7 @@ each with its first chunk, total time and output speed.
 |---|---|---|
 | First chunk | `step/start` → the first non-empty text, reasoning or tool-argument fragment | Falls back to the durable assistant stream when the live frame was missed |
 | Total | `step/start` → `assistant/message`, one model call | Tool execution is not included |
-| Speed | output tokens ÷ (total − first chunk) | `— tps` when there is no usage report or no usable generation window |
+| TPS | output tokens ÷ (total − first chunk) | The heading carries the unit, so cells hold bare numbers; `—` when there is no usage report or no usable generation window |
 
 `median first` is the median, not the mean: one unusually slow request does not
 become the number you see. The sample is the ten rows the dialog lists, so the
@@ -60,7 +63,7 @@ normal request stays quiet.
 By default, the right edge of the dock row below the composer, beside the host's
 own statistics pills. No configuration is needed to start using it. You can also
 choose the right of the conversation header. Changing position does not change
-the first-chunk, total-time, speed, last-ten-request, median or retry calculations.
+the first-chunk, total-time, TPS, last-ten-request, median or retry calculations.
 
 ## Choose the display position
 
@@ -68,10 +71,13 @@ the first-chunk, total-time, speed, last-ten-request, median or retry calculatio
 2. Under **Capsule position**, select either **Below composer** or **Conversation header right**.
 3. Click **Save**. The pill moves to the chosen position when saving succeeds.
 
-The bottom of the recent-requests panel also provides shortcuts for these two
-positions, switching immediately when the choice succeeds. Both controls use the
-same single `position` setting: `composer` (below the composer, the default) or
-`header` (conversation header right). Only one position is used at a time.
+The right of the recent-requests panel's header carries a one-press switch (a top edge with one arrow
+pointing at the target position): it moves the pill to the other position, switching
+immediately when it succeeds. It reads and writes the same single `position`
+setting as the form above: `composer` (below the composer, the default) or
+`header` (conversation header right). Only one position is used at a time. A
+refused switch explains itself under the panel's heading and leaves the pill
+where it is.
 
 By default, the position setting is shared by sessions in the current profile,
 not saved separately for each session. The save layer follows the host's existing
