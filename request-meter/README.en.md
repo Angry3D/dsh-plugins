@@ -6,7 +6,7 @@ A DeepSeek Harness plugin that puts one reading pill below the composer or at
 the right of the conversation header and answers one question: how fast did this
 model request start?
 
-![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://raw.githubusercontent.com/Angry3D/dsh-plugins/dsh-request-meter@0.3.2/request-meter/docs/preview.png)
+![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://raw.githubusercontent.com/Angry3D/dsh-plugins/main/request-meter/docs/preview.png)
 
 - **While a request runs** — the first-chunk latency, then the running total.
 - **While it retries** — how long it has been waiting, counted from the first

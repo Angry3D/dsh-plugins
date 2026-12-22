@@ -5,7 +5,7 @@
 一个 DeepSeek Harness 插件：在输入框下方或对话顶部右侧放一枚读数胶囊，回答一个问题——
 这次模型请求开头有多快？
 
-![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://raw.githubusercontent.com/Angry3D/dsh-plugins/dsh-request-meter@0.3.2/request-meter/docs/preview.png)
+![最近请求面板：首字一列按档位上色，右侧是总用时和输出速度，测不出速度时显示破折号](https://raw.githubusercontent.com/Angry3D/dsh-plugins/main/request-meter/docs/preview.png)
 
 - **请求进行中** —— 先显示首字耗时，再转成累计总用时。
 - **重试进行中** —— 显示已经等了多久，从第一次失败算起。
