@@ -54,3 +54,23 @@
 最近请求面板标题右侧还有一个一键切换按钮（一条顶边加一支箭头，箭头指向目标位置）：按一下就移到另一个位置，成功后立即切换。它和上面那套单选读写同一个 `position` 配置，只接受 `composer`（输入框下方，默认）或 `header`（对话顶部右侧），始终只使用一个位置。切换失败时，原因会显示在面板标题下方，胶囊留在原处。
 
 位置设置默认由当前 profile 的会话共享，不是每个会话各设一份；保存层级遵循宿主已有的配置覆盖规则，重启后仍保留选择。
+
+## 开发
+
+```bash
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/reading.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/position.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/config.test.mjs
+```
+
+读数测试用合成的 Session 事件驱动 client 模块；位置测试检查互斥注册和设置生命周期。
+两者都不需要浏览器或 React 渲染器，不是视觉布局实测。配置测试使用真实的 Schema：
+优先使用包依赖；在 DSH Desktop 环境中，`DSH_INSTALL_DIR` 指向宿主安装目录时，可借
+DSH 自带 Electron 的 ASAR 感知加载读取已安装的 Schema，无需安装临时副本。
+
+本地链接开发时，改源码在插件重载后生效。改 `cordis.patch.yml` 或 `package.json`
+需要重新组装插件；新增依赖还需安装依赖。也可以从本地检出安装：
+
+```text
+plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/request-meter
+```

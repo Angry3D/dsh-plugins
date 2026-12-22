@@ -82,3 +82,28 @@ where it is.
 By default, the position setting is shared by sessions in the current profile,
 not saved separately for each session. The save layer follows the host's existing
 configuration override rules, and the choice survives a restart.
+
+## Development
+
+```bash
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/reading.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/position.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/config.test.mjs
+```
+
+The readings test drives the client module with synthetic Session events; the
+position test checks mutually exclusive registrations and settings lifecycles.
+Neither needs a browser or a React renderer, and neither is a visual-layout test.
+The configuration test uses the real Schema, preferring package dependencies.
+In DSH Desktop, with `DSH_INSTALL_DIR` pointing to the host installation directory,
+it can borrow the installed Schema through the bundled Electron binary's
+ASAR-aware loading, without installing a temporary copy.
+
+During local linked development, source edits apply after the plugin reloads.
+Changes to `cordis.patch.yml` or `package.json` require reassembling the plugin;
+new dependencies also need to be installed. It can also be installed from a local
+checkout:
+
+```text
+plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/request-meter
+```
