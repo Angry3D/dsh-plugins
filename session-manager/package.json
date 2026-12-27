@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-manager",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Session manager for DeepSeek Harness: filter, archive, restore, and permanently delete archived Sessions.",
@@ -29,6 +29,6 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": ">=0.4.0-rc.1 <1.0.0-0"
   }
 }

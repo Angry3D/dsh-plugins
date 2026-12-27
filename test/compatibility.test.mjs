@@ -6,14 +6,14 @@ import test from 'node:test'
 
 // Check the manifests with DSH's own prerelease semantics, without starting plugins.
 const install = process.env.DSH_INSTALL_DIR
-const initial = ['0.3.0-rc.1', '0.3.0', '0.3.1']
-const zeroSeries = [...initial, '0.4.0-alpha.1', '0.4.0-rc.1', '0.5.0-alpha.1', '0.10.0']
+const withDeletion = ['0.4.0-rc.1', '0.4.0', '0.5.0-alpha.1', '0.10.0']
+const zeroSeries = ['0.3.0-rc.1', '0.3.0', '0.3.1', '0.4.0-alpha.1', ...withDeletion]
 const future = [...zeroSeries, '1.0.0-alpha.1', '1.0.0', '2.0.0']
 const supported = {
   'request-meter': zeroSeries,
   'trellis-workflow-state': zeroSeries,
   'mastergo-mcp': future,
-  'session-manager': initial,
+  'session-manager': withDeletion,
 }
 const versions = ['0.2.2', '0.3.0-alpha.1', ...future]
 for (const [name, allowed] of Object.entries(supported)) {

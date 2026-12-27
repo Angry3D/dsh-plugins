@@ -78,7 +78,7 @@ prereleases, so `<1.0.0-0` excludes even the first 1.0 prerelease.
 | `request-meter` | `>=0.3.0-rc.1 <1.0.0-0` | Session events, display positions and settings persistence |
 | `trellis-workflow-state` | `>=0.3.0-rc.1 <1.0.0-0` | Workflow context and subagent dispatch |
 | `mastergo-mcp` | `>=0.3.0-rc.1` | Built-in MCP client configuration |
-| `session-manager` | `^0.3.0-rc.1` | Deletes session directories directly and relies on private detach methods and cache storage. Migrate and verify deletion before widening the range. |
+| `session-manager` | `>=0.4.0-rc.1 <1.0.0-0` | Check archive status and descendant activity before delegating deletion to DSH. Filtering, archive and restore remain available without deletion support. |
 
 Run the tests and check the affected features on DSH upgrades. An in-range
 upgrade alone needs no release. Adapt to incompatible APIs or narrow the range.

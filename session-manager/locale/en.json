@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session manager",
-    "description": "Adds a Session manager page in Settings: filter every Session by name and Workspace, archive or restore in bulk, and permanently delete archived Sessions from the row menu. Deletion removes the Session log from disk and cannot be undone. Turning the plugin off removes those entries without touching stored data.",
+    "description": "Filter sessions by name, workspace and archive status in Settings, then archive or restore them in bulk. Confirming permanent deletion of an archived session also deletes its subagent and side-conversation descendants, even if unarchived. Deletion cannot be undone.",
     "detail": "docs/DETAIL.en.md"
   }
 }

@@ -70,7 +70,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/te
 | `request-meter` | `>=0.3.0-rc.1 <1.0.0-0` | 会话事件、显示位置和设置保存 |
 | `trellis-workflow-state` | `>=0.3.0-rc.1 <1.0.0-0` | 工作流上下文与子代理派发 |
 | `mastergo-mcp` | `>=0.3.0-rc.1` | 内置 MCP 客户端的配置格式 |
-| `session-manager` | `^0.3.0-rc.1` | 直接删除会话目录，依赖私有退役方法和缓存结构。迁移并验证删除流程前不放宽范围。 |
+| `session-manager` | `>=0.4.0-rc.1 <1.0.0-0` | 检查归档状态和子会话活动，再交给 DSH 官方接口删除。不支持删除时保留筛选、归档和恢复。 |
 
 升级 DSH 时先跑测试，再验证相应功能。范围内的常规升级无需仅为版本号发版；
 新版本若改变所需接口，应适配或收紧范围。版本边界测试只检查准入，不会操作真实会话。

@@ -2,48 +2,24 @@
 
 [中文](https://github.com/Angry3D/dsh-plugins/blob/main/session-manager/README.md) · **English**
 
-[English guide](https://github.com/Angry3D/dsh-plugins/blob/main/session-manager/docs/DETAIL.en.md) · [中文说明](https://github.com/Angry3D/dsh-plugins/blob/main/session-manager/docs/DETAIL.zh.md)
+Open **Settings → Session manager** to filter sessions by name, workspace and archive status. Archive, restore or permanently delete a selection with per-row progress. The **…** menu on an archived session also offers deletion.
 
-Two surfaces over one Host routine: archive, restore and permanently delete
-Sessions — and, for a delete, every Session delegated from the one you picked.
+Plugin 0.2.0 targets DSH `>=0.4.0-rc.1 <1.0.0-0`. For a local installation, select this directory under **Plugins → Add plugin**.
 
-- **Row menu — Delete permanently.** On a Session row's "..." menu, an
-  *archived* Session gets one extra destructive row. Nothing changes for an
-  ordinary conversation.
-- **Settings → Session manager.** A full page listing every Session, filtered by
-  name, Workspace and state, with archive, restore and delete over a selection
-  and per-row batch progress.
+## Before you confirm deletion
 
-## What deletion does
+**Deletion cannot be undone.** Only an archived session can be selected as the root of a deletion. DSH also deletes its subagent and side-conversation descendants, even when they are not archived. Ordinary forks and rewind branches remain intact.
 
-Only archived Sessions can be deleted, and the check runs twice, in the Client
-and again in the Host. A Session with a turn in flight is refused; a Session
-that is merely resident from earlier in the run is deleted normally.
+The plugin refuses deletion if it detects activity in any of these sessions or cannot verify their status. After preflight it calls DSH's `workspaceRegistry.deleteSession` instead of manipulating directories or caches. Filtering, archiving and restoring remain available without deletion support.
 
-A delete removes the whole tree, children first, and stops at the first failure
-so the parent and untouched descendants stay available for inspection instead of
-being orphaned. Each removed Session is then detached from the Host, its
-projection-cache checkpoint is dropped, and its Workspace accounting is
-released. The confirmation dialog lists the exact titles; the operation is
-irreversible.
-
-## After a failed retirement
-
-A resident Session that cannot be retired safely keeps its entire tree fenced:
-restores, model steps and further deletion are refused until DSH restarts. That
-is deliberate — a retry must not skip a child whose files are gone but whose
-live copy still exists. Do not reload or disable this plugin to bypass the
-fence.
+Partial failure does not roll back completed deletions. Refresh and review the remaining sessions before retrying. See the [English guide](docs/DETAIL.en.md) or [中文说明](docs/DETAIL.zh.md).
 
 ## Development
 
 From the repository root, without installing anything or starting a service:
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/host.test.mjs session-manager/test/client.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/*.mjs
 ```
 
-The Host suite drives simulated files and registry/Agent lifecycles and never
-removes real Sessions. Compatibility with the installed DSH, including the
-private retirement methods this plugin relies on, is recorded under Limits in
-the [English guide](https://github.com/Angry3D/dsh-plugins/blob/main/session-manager/docs/DETAIL.en.md).
+Tests use isolated data and never delete real sessions.

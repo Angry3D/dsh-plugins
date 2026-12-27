@@ -16,18 +16,6 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     /**
-     * The design-system icon set, when this Host exposes it. The Settings panel
-     * falls back to a gear for any section that registers no icon, so the
-     * fallback drawing below keeps the navigation honest either way.
-     */
-    let primitives = null
-    try {
-      primitives = require('@deepseek-ai/dsh-client-ui-primitives')
-    } catch {
-      primitives = null
-    }
-
-    /**
      * The Settings panel is portalled straight onto `document.body`, so a
      * dialog rendered inside the app's own overlay layer can still land
      * underneath it, and one rendered inside the section is clipped by the
@@ -49,8 +37,35 @@ window.__ModuleLoader__.load({
     }
 
     /** Host routes shared with the Host half. */
+    const ROUTE_CAPABILITIES = '/api/session-manager/capabilities'
     const ROUTE_DELETE_ONE = '/api/session-manager/delete'
     const ROUTE_DELETE_MANY = '/api/session-manager/delete-many'
+
+    // Check each time the settings page or an archived row's menu opens. The
+    // Host checks again at deletion time; a stale response grants no authority.
+    function useDeleteAvailable(enabled = true) {
+      const [available, setAvailable] = React.useState(null)
+      React.useEffect(() => {
+        if (!enabled) { setAvailable(null); return }
+        const controller = new AbortController()
+        async function check() {
+          let supported = false
+          try {
+            const response = await fetch(ROUTE_CAPABILITIES, { cache: 'no-store', signal: controller.signal })
+            supported = response.ok && (await response.json())?.delete === true
+          } catch { /* Unknown or unavailable: leave archive and restore enabled. */ }
+          if (!controller.signal.aborted) setAvailable(supported)
+        }
+        void check()
+        return () => controller.abort()
+      }, [enabled])
+      return available
+    }
+
+    async function refreshCatalog(sessions) {
+      // The live list remains authoritative even without a manual refresh API.
+      try { await sessions?.refresh?.() } catch { /* Do not mask the mutation result. */ }
+    }
 
     /**
      * Runtime UI copy for both surfaces. The Client locale service owns these
@@ -90,27 +105,28 @@ window.__ModuleLoader__.load({
         noticeArchived: '已归档 {n} 个会话。',
         noticeUnarchived: '已取消归档 {n} 个会话。',
         noticeDeleted: '已永久删除 {n} 个会话。',
-        noticePruned: '已清理 {n} 个失效归档标记，未删除对应会话文件。',
+        reviewDeletion: '部分操作未完成或结果不明。请刷新列表，核对剩余会话后再重试。',
+        checkingDelete: '正在检查永久删除功能…',
+        deleteUnavailable: '当前无法永久删除会话，仍可归档和取消归档。',
+        unknownSession: '找不到该会话，请刷新列表后重试。',
+        activityUnavailable: '无法确认会话是否空闲，已跳过删除。',
+        listFailed: '无法读取会话列表，已跳过删除。',
         deleting: '该会话正在删除，请完成后再取消归档。',
         failedItem: '{id}：{message}',
         invalidResponse: '服务返回了无效或不完整的删除结果。',
         notFinished: '删除已中止，该会话未被删除。',
-        retirementFailed: '驻留会话未能安全退役，相关删除树已保持保护。请重启 DSH 后重试。',
-        detachUnavailable: '当前 DSH 缺少驻留会话退役接口，未删除文件。',
         noticePartial: '完成，但 {n} 项被跳过或失败。',
-        skipInUse: '有 {n} 个会话正在执行中，未能删除。',
-        skipNotArchived: '有 {n} 个会话已不是归档状态，已跳过。',
-        skipFailed: '有 {n} 个会话删除失败。',
         busy: '正在处理…',
         progress: '正在处理 {done} / {total}…',
         progressBar: '删除进度',
         confirmTitle: '永久删除会话？',
-        confirmBody: '这会从磁盘移除会话日志，无法恢复。',
-        confirmChildren: '已选会话派生出的子会话会一并删除。',
-        confirmSkipActive: '另有 {n} 个未归档会话不会被删除。',
+        confirmBody: '这会永久删除会话历史，无法恢复。',
+        confirmChildren: 'DSH 会一并删除这些会话下的子代理会话和侧边对话，即使它们未归档。普通分支和回退分支不会随之删除。',
+        confirmSkipActive: '另有 {n} 个未归档会话不会作为独立删除目标。',
         confirmOne: '删除这个已归档会话？',
         confirm: '永久删除',
         cancel: '取消',
+        close: '关闭',
         notArchived: '只有已归档的会话才能删除。',
         inUse: '该会话正在执行中，请先停止或等它结束后再删除。',
         failed: '删除失败。',
@@ -149,27 +165,28 @@ window.__ModuleLoader__.load({
         noticeArchived: 'Archived {n} session(s).',
         noticeUnarchived: 'Restored {n} session(s).',
         noticeDeleted: 'Permanently deleted {n} session(s).',
-        noticePruned: 'Cleared {n} stale archive mark(s); no corresponding Session files were deleted.',
+        reviewDeletion: 'Some operations failed or could not be verified. Refresh and review the remaining sessions before retrying.',
+        checkingDelete: 'Checking whether permanent deletion is available…',
+        deleteUnavailable: 'Permanent deletion is unavailable. You can still archive and restore sessions.',
+        unknownSession: 'Session not found. Refresh the list and try again.',
+        activityUnavailable: 'Could not verify that the session is idle. Deletion skipped.',
+        listFailed: 'Could not load the session list. Deletion skipped.',
         deleting: 'This Session is being deleted. Wait for deletion to finish before restoring it.',
         failedItem: '{id}: {message}',
         invalidResponse: 'The server returned an invalid or incomplete deletion result.',
         notFinished: 'Deletion stopped; this Session was not deleted.',
-        retirementFailed: 'A resident Session could not be retired safely; the affected deletion tree remains protected. Restart DSH before retrying.',
-        detachUnavailable: 'This DSH build lacks the resident Session retirement APIs; no files were deleted.',
         noticePartial: 'Finished, but {n} item(s) were skipped or failed.',
-        skipInUse: '{n} Session(s) are still running and could not be deleted.',
-        skipNotArchived: '{n} Session(s) are no longer archived and were skipped.',
-        skipFailed: '{n} Session(s) could not be deleted.',
         busy: 'Working…',
         progress: 'Working {done} / {total}…',
         progressBar: 'Deletion progress',
         confirmTitle: 'Delete Sessions permanently?',
-        confirmBody: 'This removes the Session logs from disk and cannot be undone.',
-        confirmChildren: 'Child Sessions delegated from the selection are deleted too.',
-        confirmSkipActive: '{n} active session(s) in this selection are left alone.',
+        confirmBody: 'This permanently deletes session history and cannot be undone.',
+        confirmChildren: 'DSH also deletes all nested subagent sessions and side conversations, even if unarchived. Ordinary forks and rewind branches are not deleted with their parent.',
+        confirmSkipActive: '{n} unarchived session(s) will not be submitted as separate deletion targets.',
         confirmOne: 'Delete this archived Session?',
         confirm: 'Delete permanently',
         cancel: 'Cancel',
+        close: 'Close',
         notArchived: 'Only archived Sessions can be deleted.',
         inUse: 'This Session is still running. Stop it or wait for it to finish, then delete.',
         failed: 'The Session could not be deleted.',
@@ -212,79 +229,62 @@ window.__ModuleLoader__.load({
      * @returns the HTTP status and decoded body.
      */
     async function postJson(route, body) {
-      const response = await fetch(route, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      let decoded
       try {
-        decoded = await response.json()
+        const response = await fetch(route, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        return { status: response.status, body: await response.json() }
       } catch {
-        decoded = undefined
+        // A dropped connection is not proof that the server did nothing.
+        return { status: 0, body: { ok: false, code: 'unverified' } }
       }
-      return { status: response.status, body: decoded }
     }
 
     /** Decode both routes without treating HTTP 200 alone as proof of success. */
     function decodeDeletion(outcome, requested) {
       const body = outcome?.body
-      let invalid = body === null || typeof body !== 'object' || Array.isArray(body)
-      const ids = (value, required = false) => {
-        if (value === undefined && !required) return []
-        if (!Array.isArray(value)) { invalid = true; return [] }
-        if (value.some(id => typeof id !== 'string' || id === '')) invalid = true
-        return [...new Set(value.filter(id => typeof id === 'string' && id !== ''))]
+      const reject = () => ({ deleted: [], refused: [], failed: requested.map(sessionId => ({ sessionId, code: 'invalid-response' })) })
+      if (typeof body?.ok !== 'boolean') return reject()
+      const isId = id => typeof id === 'string' && id.trim() !== ''
+      // A route-level error may lack per-Session results. Never accept missing
+      // arrays as evidence of a successful mutation.
+      if (outcome.status !== 200 && !body.ok && isId(body.code) && !body.failed?.length && !body.refused?.length) {
+        const failed = requested.map(sessionId => ({ sessionId, code: body.code, message: body.message }))
+        return { deleted: [], failed, refused: [] }
       }
-      const records = value => {
-        if (value === undefined) return []
-        if (!Array.isArray(value)) { invalid = true; return [] }
-        return value.flatMap(entry => {
-          if (entry === null || typeof entry !== 'object' || typeof entry.sessionId !== 'string' || entry.sessionId === '') {
-            invalid = true
-            return []
-          }
-          return [{ sessionId: entry.sessionId, code: entry.code, message: entry.message }]
-        })
-      }
-      const deleted = ids(body?.deleted, true)
-      const pruned = body?.staleMarkPruned === true ? [...requested] : ids(body?.staleMarksPruned)
-      const refused = records(body?.refused)
-      const failed = []
-      for (const entry of records(body?.failed)) {
-        if (entry.code === 'in-use' || entry.code === 'not-archived') refused.push(entry)
-        else failed.push(entry)
-      }
-      const covered = new Set([...deleted, ...pruned, ...failed.map(entry => entry.sessionId), ...refused.map(entry => entry.sessionId)])
-      const fallback = sessionId => ({ sessionId, code: body?.code ?? 'invalid-response', message: typeof body?.message === 'string' ? body.message : undefined })
-      for (const id of requested) {
-        if (covered.has(id)) continue
-        const entry = fallback(id)
-        if (entry.code === 'in-use' || entry.code === 'not-archived') refused.push(entry)
-        else failed.push(entry)
-      }
-      if ((invalid || outcome?.status !== 200 || body?.ok !== true) && failed.length === 0 && refused.length === 0) {
-        failed.push({ ...fallback(requested[0]), ...(invalid ? { code: 'invalid-response', message: undefined } : {}) })
-      }
-      return { deleted, pruned, failed, refused }
+      const validRecords = value => Array.isArray(value) && value.every(item =>
+        isId(item?.sessionId) && isId(item.code) && (item.message === undefined || typeof item.message === 'string'))
+      if (!validRecords(body.failed) || !validRecords(body.refused)) return reject()
+      const { deleted, failed, refused } = body
+      const problems = new Set([...failed, ...refused].map(item => item.sessionId))
+      if (body.ok !== (problems.size === 0) || problems.size !== failed.length + refused.length) return reject()
+      if (body.ok && (outcome.status !== 200 || body.code !== undefined)) return reject()
+      // Only a 200 response with explicit, non-contradictory per-id results can
+      // change the selection. A partial success may include deleted descendants.
+      if (!Array.isArray(deleted) || !deleted.every(isId) || deleted.some(id => problems.has(id))) return reject()
+      if (deleted.length > 0 && outcome.status !== 200) return reject()
+      if (new Set(deleted).size !== deleted.length || requested.some(id => !deleted.includes(id) && !problems.has(id))) return reject()
+      return { deleted, failed, refused }
     }
 
     function deletionNotice(result, copy) {
       if (result.deleted.length > 0) return fill(copy.noticeDeleted, { n: result.deleted.length })
-      if (result.pruned.length > 0) return fill(copy.noticePruned, { n: result.pruned.length })
       return null
     }
 
     /** Include actual progress and the id/reason of every unsuccessful Session. */
     function deletionFailure(result, copy) {
+      const reasons = new Map([
+        ['in-use', copy.inUse], ['not-archived', copy.notArchived], ['interrupted', copy.notFinished],
+        ['delete-unavailable', copy.deleteUnavailable], ['unknown-session', copy.unknownSession],
+        ['activity-unavailable', copy.activityUnavailable], ['list-failed', copy.listFailed],
+        ['invalid-response', copy.invalidResponse], ['unverified', copy.reviewDeletion],
+      ])
       const details = [...result.refused, ...result.failed].map(entry => {
-        const message = entry.code === 'in-use' ? copy.inUse
-          : entry.code === 'not-archived' ? copy.notArchived
-            : entry.code === 'detach-failed' || entry.code === 'retirement-failed' ? copy.retirementFailed
-              : entry.code === 'detach-unavailable' ? copy.detachUnavailable
-                : entry.code === 'invalid-response' ? copy.invalidResponse
-                  : entry.code === 'interrupted' ? copy.notFinished
-                    : typeof entry.message === 'string' && entry.message !== '' ? entry.message : copy.failed
+        const detail = typeof entry.message === 'string' ? entry.message : ''
+        const message = entry.code === 'list-failed' && detail ? `${copy.listFailed} ${detail}` : reasons.get(entry.code) ?? (detail || copy.failed)
         return fill(copy.failedItem, { id: entry.sessionId, message })
       })
       if (details.length === 0) return null
@@ -351,7 +351,7 @@ window.__ModuleLoader__.load({
         borderRadius: '8px',
         border: '1px solid var(--dsw-alias-border-l2)',
         background: danger ? 'var(--dsw-alias-state-error-primary)' : 'transparent',
-        color: danger ? '#ffffff' : 'var(--dsw-alias-label-primary)',
+        color: danger ? 'var(--dsw-alias-bg-base)' : 'var(--dsw-alias-label-primary)',
         font: 'inherit',
         fontSize: '13px',
         cursor: 'pointer',
@@ -377,45 +377,40 @@ window.__ModuleLoader__.load({
 .asp-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));opacity:.62}
 .asp-check{cursor:pointer;margin:0;flex:none}
 .asp-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font:inherit;flex:none}
-@media (hover:hover){.asp-iconbtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (hover:hover){.asp-iconbtn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}}
 .asp-iconbtn:disabled{opacity:.45;cursor:default}
 .asp-iconbtn[data-tone="danger"]{color:var(--dsw-alias-state-error-primary)}
 @media (hover:hover){.asp-iconbtn[data-tone="danger"]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}}
-.asp-tip{position:fixed;z-index:2147483001;pointer-events:none;transform:translate(-50%,-100%);margin-top:-7px;padding:4px 8px;border-radius:6px;font-size:12px;line-height:16px;white-space:nowrap;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 6px 18px rgba(0,0,0,.3)}
+.asp-tip{position:fixed;z-index:2147483001;pointer-events:none;transform:translate(-50%,-100%);margin-top:-7px;padding:4px 8px;border-radius:6px;font-size:12px;line-height:16px;white-space:nowrap;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 6px 18px var(--dsw-alias-border-l1)}
 .asp-tip[data-below="1"]{transform:translate(-50%,0);margin-top:7px}
 .asp-field{box-sizing:border-box;width:100%;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;appearance:none;-webkit-appearance:none;outline:none;transition:border-color .15s}
 .asp-field::placeholder{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));opacity:.8}
 .asp-field:focus{border-color:var(--dsw-alias-brand-primary)}
 .asp-field::-webkit-search-cancel-button,.asp-field::-webkit-search-decoration,.asp-field::-webkit-search-results-button{-webkit-appearance:none;display:none}
 .asp-select{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;height:32px;padding:0 8px 0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer;text-align:left}
-@media (hover:hover){.asp-select:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){.asp-select:hover{background:var(--dsw-alias-bg-layer-2)}}
 .asp-select[aria-expanded="true"]{border-color:var(--dsw-alias-brand-primary)}
 .asp-select-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .asp-select-chevron{flex:none;display:flex;opacity:.6}
-.asp-menu{position:fixed;z-index:2147483002;margin:0;padding:4px;list-style:none;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-overlay);box-shadow:0 10px 28px rgba(0,0,0,.35);max-height:280px;overflow-y:auto;overscroll-behavior:contain}
+.asp-menu{position:fixed;z-index:2147483002;margin:0;padding:4px;list-style:none;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-overlay);box-shadow:0 10px 28px var(--dsw-alias-border-l1);max-height:280px;overflow-y:auto;overscroll-behavior:contain}
 .asp-option{padding:6px 10px;border-radius:6px;font-size:13px;line-height:18px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}
-@media (hover:hover){.asp-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){.asp-option:hover{background:var(--dsw-alias-bg-layer-2)}}
 .asp-option[aria-selected="true"]{color:var(--dsw-alias-brand-primary);font-weight:500}
-.asp-option[data-active="1"]{background:var(--dsw-alias-interactive-bg-hover)}
+.asp-option[data-active="1"]{background:var(--dsw-alias-bg-layer-2)}
 `
-    // The page stylesheet is rewritten on every load so a hot-reloaded module
-    // never keeps serving the previous version's rules.
-    if (typeof document !== 'undefined') {
-      const existing = document.querySelector(`style[data-plugin-css=${JSON.stringify(STYLE_KEY)}]`)
-      const tag = existing ?? document.createElement('style')
-      if (existing === null) {
-        tag.dataset.plugin = '@local/dsh-session-manager'
-        tag.dataset.pluginCss = STYLE_KEY
-        document.head.appendChild(tag)
-      }
+    function installStyles() {
+      const tag = document.createElement('style')
+      tag.dataset.pluginCss = STYLE_KEY
       tag.textContent = STYLE_TEXT
+      document.head.appendChild(tag)
+      return () => tag.remove()
     }
 
-    /** Shipped icon names, so a row action and its fallback agree. */
+    /** Local SVG icons avoid dependencies on the Host's internal UI packages. */
     const ACTION_ICONS = {
-      archive: { shipped: 'IconArchiveOutlineRegular', path: 'M1.6 5.4h12.8M2.9 5.4v7.4a1.2 1.2 0 0 0 1.2 1.2h7.8a1.2 1.2 0 0 0 1.2-1.2V5.4M6.2 8.4h3.6' },
-      unarchive: { shipped: 'IconUnarchiveOutlineRegular', path: 'M1.6 5.4h12.8M2.9 5.4v7.4a1.2 1.2 0 0 0 1.2 1.2h7.8a1.2 1.2 0 0 0 1.2-1.2V5.4M8 12.6V7.6M5.9 9.6 8 7.5l2.1 2.1' },
-      delete: { shipped: 'IconTrashOutlineRegular', path: 'M2.6 4.5h10.8M6.2 4.5V3.2a.7.7 0 0 1 .7-.7h2.2a.7.7 0 0 1 .7.7v1.3M3.9 4.5l.5 8.2a1 1 0 0 0 1 .9h5.2a1 1 0 0 0 1-.9l.5-8.2M6.6 7.3v3.6M9.4 7.3v3.6' },
+      archive: 'M1.6 5.4h12.8M2.9 5.4v7.4a1.2 1.2 0 0 0 1.2 1.2h7.8a1.2 1.2 0 0 0 1.2-1.2V5.4M6.2 8.4h3.6',
+      unarchive: 'M1.6 5.4h12.8M2.9 5.4v7.4a1.2 1.2 0 0 0 1.2 1.2h7.8a1.2 1.2 0 0 0 1.2-1.2V5.4M8 12.6V7.6M5.9 9.6 8 7.5l2.1 2.1',
+      delete: 'M2.6 4.5h10.8M6.2 4.5V3.2a.7.7 0 0 1 .7-.7h2.2a.7.7 0 0 1 .7.7v1.3M3.9 4.5l.5 8.2a1 1 0 0 0 1 .9h5.2a1 1 0 0 0 1-.9l.5-8.2M6.6 7.3v3.6M9.4 7.3v3.6',
     }
 
     /**
@@ -424,8 +419,6 @@ window.__ModuleLoader__.load({
     function ActionIcon(props) {
       const entry = ACTION_ICONS[props.name]
       const size = typeof props.size === 'number' ? props.size : 15
-      const Shipped = primitives === null ? undefined : primitives[entry.shipped]
-      if (typeof Shipped === 'function') return h(Shipped, { size })
       return h('svg', {
         width: size,
         height: size,
@@ -437,7 +430,7 @@ window.__ModuleLoader__.load({
         strokeLinejoin: 'round',
         'aria-hidden': true,
         focusable: false,
-      }, h('path', { d: entry.path }))
+      }, h('path', { d: entry }))
     }
 
     // ---------------------------------------------------------------------
@@ -658,8 +651,6 @@ window.__ModuleLoader__.load({
      */
     function SessionListIcon(props) {
       const size = typeof props.size === 'number' ? props.size : 16
-      const Shipped = primitives === null ? undefined : primitives.IconFlatListOutlineRegular
-      if (typeof Shipped === 'function') return h(Shipped, { size })
       const dot = { fill: 'currentColor', stroke: 'none' }
       return h('svg', {
         width: size,
@@ -702,6 +693,7 @@ window.__ModuleLoader__.load({
      * @param options - title, detail lines, optional note, and confirm callback.
      */
     function openConfirm(options) {
+      if (confirm.getSnapshot().open) return
       confirm.set({
         open: true,
         title: options.title,
@@ -745,6 +737,8 @@ window.__ModuleLoader__.load({
         confirm.set({
           ...confirm.getSnapshot(),
           pending: false,
+          // Require a fresh selection/confirmation after a partial failure.
+          onConfirm: null,
           error: error instanceof Error ? error.message : String(error),
         })
       }
@@ -758,17 +752,39 @@ window.__ModuleLoader__.load({
         () => confirm.getSnapshot(),
       )
       const copy = React.useMemo(() => copyOf(props.t), [props.t])
-      const primaryRef = React.useRef(null)
+      const cancelRef = React.useRef(null)
+      const dialogRef = React.useRef(null)
 
       React.useEffect(() => {
         if (!state.open) return undefined
+        const previous = document.activeElement
         const onKey = event => {
-          if (event.key === 'Escape') closeConfirm()
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            closeConfirm()
+          }
+          if (event.key !== 'Tab' || !dialogRef.current) return
+          const dialog = dialogRef.current
+          const items = [...dialog.querySelectorAll('button:not(:disabled), [tabindex="0"]')]
+          const index = items.indexOf(document.activeElement)
+          if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
+            event.preventDefault()
+            const target = (event.shiftKey ? items.at(-1) : items[0]) ?? dialog
+            target.focus()
+          }
         }
-        window.addEventListener('keydown', onKey)
-        if (primaryRef.current !== null) primaryRef.current.focus()
-        return () => { window.removeEventListener('keydown', onKey) }
+        window.addEventListener('keydown', onKey, true)
+        return () => {
+          window.removeEventListener('keydown', onKey, true)
+          if (previous?.isConnected) previous.focus?.({ preventScroll: true })
+        }
       }, [state.open])
+      React.useEffect(() => {
+        if (!state.open) return
+        const target = state.pending ? dialogRef.current : cancelRef.current
+        target?.focus({ preventScroll: true })
+      }, [state.open, state.pending])
 
       if (!state.open) return null
       const overlay = h('div', {
@@ -777,18 +793,22 @@ window.__ModuleLoader__.load({
           position: 'fixed',
           inset: 0,
           zIndex: 2147483000,
+          pointerEvents: 'auto',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'rgba(0, 0, 0, 0.35)',
+          background: 'color-mix(in srgb, var(--dsw-alias-label-secondary) 35%, transparent)',
         },
         onMouseDown: event => {
           if (event.target === event.currentTarget) closeConfirm()
         },
       }, h('div', {
         role: 'dialog',
+        ref: dialogRef,
+        tabIndex: -1,
         'aria-modal': 'true',
         'aria-labelledby': 'dsh-asp-confirm-title',
+        'aria-describedby': 'dsh-asp-confirm-body dsh-asp-confirm-children',
         style: {
           width: 'min(460px, calc(100vw - 48px))',
           maxHeight: 'calc(100vh - 96px)',
@@ -799,26 +819,29 @@ window.__ModuleLoader__.load({
           background: 'var(--dsw-alias-bg-overlay)',
           color: 'var(--dsw-alias-label-primary)',
           border: '1px solid var(--dsw-alias-border-l1)',
-          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.28)',
+          boxShadow: '0 16px 40px var(--dsw-alias-border-l2)',
         },
       },
       h('h2', {
         id: 'dsh-asp-confirm-title',
         style: { margin: '0 0 10px', fontSize: '15px', fontWeight: 600 },
       }, state.title),
-      h('p', { style: { margin: '0 0 4px', fontSize: '13px' } }, copy.confirmBody),
+      h('p', { id: 'dsh-asp-confirm-body', style: { margin: '0 0 4px', fontSize: '13px' } }, copy.confirmBody),
       h('p', {
+        id: 'dsh-asp-confirm-children',
         style: { margin: '0 0 12px', fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
       }, copy.confirmChildren),
       state.lines.length > 0 && h('ul', {
-        style: { margin: '0 0 16px', paddingLeft: '18px', fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
+        tabIndex: 0,
+        style: { maxHeight: '30vh', overflowY: 'auto', margin: '0 0 16px', paddingLeft: '18px', fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
       }, state.lines.map((line, index) => h('li', { key: index, style: { wordBreak: 'break-word' } }, line))),
       state.note !== null && h('p', {
         style: { margin: '0 0 16px', fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
       }, state.note),
       state.error !== null && h('p', {
         role: 'alert',
-        style: { margin: '0 0 12px', fontSize: '13px', color: 'var(--dsw-alias-state-error-primary)' },
+        tabIndex: 0,
+        style: { maxHeight: '20vh', overflowY: 'auto', overflowWrap: 'anywhere', margin: '0 0 12px', fontSize: '13px', color: 'var(--dsw-alias-state-error-primary)' },
       }, state.error),
       state.progress !== null && h('div', { style: { margin: '0 0 14px' } },
         h('div', {
@@ -848,13 +871,13 @@ window.__ModuleLoader__.load({
       h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px' } },
         h('button', {
           type: 'button',
+          ref: cancelRef,
           disabled: state.pending,
           onClick: closeConfirm,
           style: buttonStyle(false, false),
-        }, copy.cancel),
-        h('button', {
+        }, state.error === null ? copy.cancel : copy.close),
+        state.onConfirm !== null && h('button', {
           type: 'button',
-          ref: primaryRef,
           disabled: state.pending,
           onClick: () => { void runConfirm() },
           style: buttonStyle(true, false),
@@ -886,7 +909,8 @@ window.__ModuleLoader__.load({
       const menuStateHook = typeof useMenuOpenState === 'function' ? useMenuOpenState : () => [true, () => {}]
       const archived = workspacesHook(snapshot => snapshot.archivedSessionIds.includes(sessionId))
       const [, setMenuOpen] = menuStateHook()
-      if (archived !== true) return null
+      const canDelete = useDeleteAvailable(archived === true)
+      if (archived !== true || canDelete !== true) return null
 
       return h('button', {
         type: 'button',
@@ -921,7 +945,7 @@ window.__ModuleLoader__.load({
           textAlign: 'left',
           cursor: 'pointer',
         },
-      }, h('span', { 'aria-hidden': true }, '🗑'), h('span', null, copy.menu))
+      }, h(ActionIcon, { name: 'delete' }), h('span', null, copy.menu))
     }
 
     // ---------------------------------------------------------------------
@@ -1007,7 +1031,7 @@ window.__ModuleLoader__.load({
         type: 'button',
         className: 'asp-iconbtn',
         'data-tone': 'danger',
-        disabled: props.busy,
+        disabled: props.busy || !props.canDelete,
         'aria-label': `${copy.deleteOne} ${row.title}`,
         onMouseEnter: event => { showTip(copy.deleteOne, event.currentTarget) },
         onMouseLeave: hideTip,
@@ -1055,7 +1079,8 @@ window.__ModuleLoader__.load({
      * @returns the section inside an error boundary.
      */
     function GuardedSection(props) {
-      return h(SectionBoundary, { t: props.t }, h(SessionManagerSection, props))
+      const canDelete = useDeleteAvailable()
+      return h(SectionBoundary, { t: props.t }, h(SessionManagerSection, { ...props, canDelete }))
     }
 
     /**
@@ -1072,6 +1097,7 @@ window.__ModuleLoader__.load({
       const copy = React.useMemo(() => copyOf(props.t), [props.t])
       const sessions = props.sessions
       const workspaces = props.workspaces
+      const canDelete = props.canDelete === true
 
       const listState = React.useSyncExternalStore(
         listener => sessions.list.subscribe(listener),
@@ -1129,8 +1155,9 @@ window.__ModuleLoader__.load({
         for (const id of listState.ids) {
           const summary = listState.byId[id]
           if (summary === undefined) continue
-          // Delegated children are hidden rows in the sidebar; keep them out here too.
-          if (summary.origin === 'subagent' || summary.parentId !== undefined) continue
+          // Only these descendants are deleted with their parent by DSH. A
+          // parentId alone can also represent an independent fork or rewind.
+          if (summary.origin === 'subagent' || summary.origin === 'side') continue
           const workspace = workspaceOf.get(id)
           const isArchived = archivedSet.has(id)
           if (stateFilter === 'archived' && !isArchived) continue
@@ -1139,9 +1166,7 @@ window.__ModuleLoader__.load({
             const key = workspace === undefined ? '__none__' : workspace.workspaceId
             if (key !== workspaceFilter) continue
           }
-          const title = summary.title !== undefined && summary.title !== ''
-            ? summary.title
-            : summary.displayTitle !== '' ? summary.displayTitle : copy.unnamed
+          const title = summary.title || summary.displayTitle || copy.unnamed
           if (needle !== '' && !title.toLowerCase().includes(needle)) continue
           const updated = summary.updatedAt
           out.push({
@@ -1205,11 +1230,22 @@ window.__ModuleLoader__.load({
           setNotice(row.archived ? fill(copy.noticeUnarchived, { n: 1 }) : fill(copy.noticeArchived, { n: 1 }))
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : String(reason)
-          setError(message.includes('session-manager: retirement-failed') ? copy.retirementFailed
-            : message.includes('session-manager: deletion-in-progress') ? copy.deleting : message)
+          setError(message.includes('session-manager: deletion-in-progress') ? copy.deleting : message)
         } finally {
           setBusy(false)
         }
+      }
+
+      // Keep a warning on the page after the detailed error dialog is closed.
+      function showDeletionResult(result) {
+        const notice = deletionNotice(result, copy)
+        const failure = deletionFailure(result, copy)
+        if (failure !== null) {
+          setNotice(null)
+          setError([notice, copy.reviewDeletion].filter(Boolean).join(' '))
+          throw new Error(failure)
+        }
+        setNotice(notice)
       }
 
       /**
@@ -1217,6 +1253,7 @@ window.__ModuleLoader__.load({
        * @param row - the table row.
        */
       function deleteOne(row) {
+        if (!canDelete || !archivedSet.has(row.id) || busy) return
         setError(null)
         setNotice(null)
         openConfirm({
@@ -1225,7 +1262,7 @@ window.__ModuleLoader__.load({
           onConfirm: async () => {
             const outcome = await postJson(ROUTE_DELETE_ONE, { sessionId: row.id })
             const result = decodeDeletion(outcome, [row.id])
-            if (result.deleted.includes(row.id) || result.pruned.includes(row.id)) {
+            if (result.deleted.includes(row.id)) {
               setSelected(previous => {
                 const next = new Set(previous)
                 next.delete(row.id)
@@ -1233,9 +1270,7 @@ window.__ModuleLoader__.load({
               })
             }
             await refresh()
-            setNotice(deletionNotice(result, copy))
-            const failure = deletionFailure(result, copy)
-            if (failure !== null) throw new Error(failure)
+            showDeletionResult(result)
           },
         })
       }
@@ -1292,7 +1327,7 @@ window.__ModuleLoader__.load({
        */
       function batchDelete() {
         const targets = selectedArchived
-        if (targets.length === 0) return
+        if (!canDelete || targets.length === 0 || busy) return
         setError(null)
         setNotice(null)
         openConfirm({
@@ -1303,7 +1338,6 @@ window.__ModuleLoader__.load({
             : null,
           onConfirm: async () => {
             const deleted = []
-            const pruned = []
             const refused = []
             const failed = []
             setBusy(true)
@@ -1312,29 +1346,18 @@ window.__ModuleLoader__.load({
             try {
               for (let index = 0; index < targets.length; index += 1) {
                 const sessionId = targets[index]
-                let outcome
-                try {
-                  outcome = await postJson(ROUTE_DELETE_MANY, { sessionIds: [sessionId] })
-                } catch (error) {
-                  // One unreachable Session must not abandon the rest.
-                  failed.push({ sessionId, message: String(error?.message ?? error) })
-                }
-                if (outcome !== undefined) {
-                  const result = decodeDeletion(outcome, [sessionId])
-                  deleted.push(...result.deleted)
-                  pruned.push(...result.pruned)
-                  refused.push(...result.refused)
-                  failed.push(...result.failed)
-                  // Failed rows remain selected; only confirmed deletions and
-                  // already-gone archive marks leave the selection.
-                  if (result.deleted.length > 0 || result.pruned.length > 0) {
-                    const gone = new Set([...result.deleted, ...result.pruned])
-                    setSelected(previous => {
-                      const next = new Set(previous)
-                      for (const id of gone) next.delete(id)
-                      return next
-                    })
-                  }
+                const outcome = await postJson(ROUTE_DELETE_MANY, { sessionIds: [sessionId] })
+                const result = decodeDeletion(outcome, [sessionId])
+                deleted.push(...result.deleted)
+                refused.push(...result.refused)
+                failed.push(...result.failed)
+                // Failed rows remain selected; remove only confirmed ids.
+                if (result.deleted.length > 0) {
+                  setSelected(previous => {
+                    const next = new Set(previous)
+                    for (const id of result.deleted) next.delete(id)
+                    return next
+                  })
                 }
                 reportProgress({ done: index + 1, total: targets.length })
                 await nextPaint()
@@ -1347,19 +1370,14 @@ window.__ModuleLoader__.load({
               setConfirmProgress(null)
             }
 
-            const result = { deleted: [...new Set(deleted)], pruned: [...new Set(pruned)], failed, refused }
-            setNotice(deletionNotice(result, copy))
-            const failure = deletionFailure(result, copy)
-            if (failure !== null) throw new Error(failure)
+            showDeletionResult({ deleted: [...new Set(deleted)], failed, refused })
           },
         })
       }
 
       /** Re-read the Host catalog and Workspace rows after a mutation. */
-      async function refresh() {
-        try {
-          await sessions.refresh()
-        } catch {}
+      function refresh() {
+        return refreshCatalog(sessions)
       }
 
       // Keep the list fresh when the section opens.
@@ -1434,7 +1452,10 @@ window.__ModuleLoader__.load({
           h('h2', { style: { margin: '0 0 4px', fontSize: '16px', fontWeight: 600 } }, copy.title),
           h('p', {
             style: { margin: 0, fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
-          }, copy.subtitle)),
+          }, copy.subtitle),
+          !canDelete && h('p', {
+            role: 'status', style: { margin: '4px 0 0', fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
+          }, props.canDelete === null ? copy.checkingDelete : copy.deleteUnavailable)),
 
         // Filters.
         h('div', {
@@ -1527,9 +1548,9 @@ window.__ModuleLoader__.load({
         }, `${copy.batchUnarchive} (${selectedArchived.length})`),
         selectedArchived.length > 0 && h('button', {
           type: 'button',
-          disabled: busy,
+          disabled: busy || !canDelete,
           onClick: batchDelete,
-          style: { ...buttonStyle(false, true), flex: 'none', color: 'var(--dsw-alias-state-error-primary)' },
+          style: { ...buttonStyle(false, true), flex: 'none', opacity: canDelete ? 1 : 0.45, cursor: canDelete ? 'pointer' : 'default', color: 'var(--dsw-alias-state-error-primary)' },
         }, `${copy.batchDelete} (${selectedArchived.length})`)),
 
         notice !== null && h('p', {
@@ -1612,6 +1633,7 @@ window.__ModuleLoader__.load({
               columns: COLUMNS,
               checked: selected.has(row.id),
               busy,
+              canDelete,
               onToggle: toggleOne,
               onToggleArchive: target => { void toggleArchive(target) },
               onDelete: target => { deleteOne(target) },
@@ -1626,6 +1648,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        ctx.effect(installStyles, 'session-manager: styles')
         ctx.effect(
           () => ctx.locale.register('session-manager', DICTIONARY),
           'session-manager: dictionaries',
@@ -1643,10 +1666,7 @@ window.__ModuleLoader__.load({
             label: () => t('menu'),
           }, props => h(PurgeMenuItem, {
             ...props,
-            refresh: () => {
-              const sessions = ctx.get('sessions')
-              if (sessions !== undefined) sessions.refresh().catch(() => {})
-            },
+            refresh: () => refreshCatalog(ctx.get('sessions')),
           })))
 
           const disposeSection = ctx.slots.inject('settings.section', () => {
