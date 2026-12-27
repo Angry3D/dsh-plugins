@@ -10,11 +10,11 @@ This private bundle adds the current Trellis workflow state to each parent turn 
 
 The bundle is active only when both `.trellis/workflow.md` and `.dsh/skills/trellis-start/SKILL.md` exist. Task pointers are resolved below the real `.trellis/tasks` directory; missing or symlinked paths that resolve outside that directory are rejected. A dispatched child must use an existing directory under the same real Trellis root as its parent, so a nested Trellis project cannot silently replace the parent's workflow.
 
-Dispatcher messages carry an internal task binding. The child briefing therefore uses the task selected when dispatch started, rather than rereading a mutable child-session pointer. Unmarked children remain unchanged.
+Only parent sessions with a valid task and a local `spawn` provider see the tool. Dispatch rechecks the task and stops if it changed or disappeared. The child gets one briefing on the first step of its first turn, for the task bound at dispatch. Subsequent messages cannot switch roles. Both current DSH parent relays and legacy direct prompts are supported.
 
 ## Configuration
 
-The bundle's defaults are enabled, a 4000-character workflow contribution, role briefings enabled, and a 12000-character role-context budget. Role budgets are soft: whole manifest entries are omitted when needed; a manifest line is never cut in half.
+The bundle's defaults are enabled, a 4000-character workflow contribution, role briefings enabled, and a 12000-character role-context budget. Workflow text such as `{{example}}` stays literal. The workflow cap includes both tags and the ellipsis. Role budgets are soft: whole manifest entries are omitted when needed; a manifest line is never cut in half.
 
 ## Local development
 

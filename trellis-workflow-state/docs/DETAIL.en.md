@@ -29,6 +29,8 @@ The displayed text is extracted from `[workflow-state:<status>]` blocks in `.tre
 
 A direct user prompt containing the configured standalone skip keyword suppresses only Trellis state for that turn. The keyword is read from `.trellis/config.yaml` → `prompt_injection.skip_keyword` using DSH's `js-yaml` dependency; its default is `no-trellis`.
 
+Workflow text is literal: examples such as `{{task_name}}` do not trigger DSH variable substitution. The hard `maxChars` limit includes both tags and the ellipsis. If even the tags and ellipsis do not fit, no state is injected for that turn.
+
 ## Trellis-role dispatch
 
 Use `trellis_dispatch` for work that should run as one of the Trellis roles:
@@ -37,7 +39,9 @@ Use `trellis_dispatch` for work that should run as one of the Trellis roles:
 - `check` — review the completed changes against the task and its requirements.
 - `research` — investigate and persist findings without editing code.
 
-The tool requires an active task and runs only through the local `spawn` provider so the child has this plugin available. It adds the internal first-line marker `trellis-role: <role>` and a second-line `trellis-task: <real task path>` binding. The child receives `roles/<role>.md`, that selected task path, and the role's curated JSONL manifest where applicable. Changing or removing the parent's current-task pointer after dispatch does not redirect the child to another task. An unusable binding does not fall back to a different task.
+Only a parent session with a valid task and local `spawn` provider sees this tool. DSH 0.4 queries a `tools.include` source for the viewing Agent before the first model step. The visibility check reads only project markers and bounded task metadata. Queries at the same session sequence can reuse the result for up to 100 ms. The unscoped catalog still lists the name for preset restrictions. Older registries use the `when` predicate. Execution independently rechecks task, directory and provider, and stops if the task changes or disappears during validation.
+
+The dispatched prompt starts with `trellis-role: <role>` and `trellis-task: <real task path>`. For DSH relays the plugin verifies the parent sender and reads only the task block, never searching quoted text or follow-ups for markers. Legacy `prepareContinuable` providers also support direct prompts and early, unbound role markers. On the first step of its first turn only, the child receives `roles/<role>.md`, that selected task path, and the role's curated JSONL manifest where applicable. Changing or removing the parent's current-task pointer after dispatch does not redirect a bound child to another task. An unusable binding does not fall back to a different task.
 
 The child's working directory must exist inside the same real Trellis project as the parent. Normal subdirectories and internal directory links work; links outside the project and nested Trellis projects are rejected before a child is started. Research intentionally receives neither implement nor check manifests. Oversized manifests are shortened only by omitting whole entries; the core role rules and task path are retained.
 
@@ -62,7 +66,7 @@ Run the regression suite from the repository root:
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test trellis-workflow-state/test/plugin.test.js
 ```
 
-The suite uses temporary projects and a captured dispatch service; it does not start real child agents or install a bundle.
+Tests use temporary projects and an isolated Cordis context with the DSH 0.4 tools service, native registry, step capture, built-in `spawn` capabilities and context renderer. Fixtures reproduce legacy interfaces and relay message shapes. A test double captures activation requests; the suite never starts a real child or installs a bundle.
 
 ## Limits
 

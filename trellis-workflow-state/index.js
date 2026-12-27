@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { realpathSync, readFileSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -60,7 +61,12 @@ export async function findTrellisRoot(cwd) {
 
 /** The entry skill is written only by `trellis init --dsh`. */
 export async function isDshInitialised(root) {
-  return exists(join(root, '.dsh', 'skills', 'trellis-start', 'SKILL.md'))
+  try {
+    return (await stat(join(root, '.dsh', 'skills', 'trellis-start', 'SKILL.md'))).isFile() &&
+      (await stat(join(root, '.trellis', 'workflow.md'))).isFile()
+  } catch {
+    return false
+  }
 }
 
 /** Extract workflow breadcrumb bodies; workflow.md remains the sole text source. */
@@ -97,11 +103,19 @@ export function promptSkips(prompt, keyword) {
 
 /** Resolve the active task pointer for a DSH session. */
 export async function resolveActiveTask(root, sessionId) {
-  if (typeof sessionId !== 'string' || sessionId === '') return undefined
+  if (!validSessionId(sessionId)) return undefined
   const raw = await readText(
     join(root, '.trellis', '.runtime', 'sessions', `dsh_${sessionId}.json`),
     MAX_FILE_BYTES.pointer,
   )
+  return parsePointer(raw)
+}
+
+function validSessionId(id) {
+  return typeof id === 'string' && id !== '' && !/[\\/\0]/.test(id)
+}
+
+function parsePointer(raw) {
   if (raw === undefined) return undefined
   try {
     const parsed = JSON.parse(raw)
@@ -158,6 +172,10 @@ export async function readTaskRecord(taskPath) {
   const file = await taskFile(taskPath, 'task.json')
   if (file === undefined) return undefined
   const raw = await readText(file, MAX_FILE_BYTES.task)
+  return parseTaskRecord(raw, taskPath)
+}
+
+function parseTaskRecord(raw, taskPath) {
   if (raw === undefined) return undefined
   try {
     const parsed = JSON.parse(raw)
@@ -178,10 +196,15 @@ export function renderBreadcrumb(taskId, status, body) {
   return `${MARKER_OPEN}\n${header}\n${body}\n${MARKER_CLOSE}`
 }
 
-/** Bound output without changing text when the cap is disabled. */
+/** The budget includes the ellipsis and closing tag. Omit an envelope too small to be valid. */
 export function truncate(text, maxChars) {
   if (!Number.isFinite(maxChars) || maxChars <= 0 || text.length <= maxChars) return text
-  return `${text.slice(0, maxChars)}\n… truncated at ${maxChars} characters`
+  const wrapped = text.startsWith(`${MARKER_OPEN}\n`) && text.endsWith(`\n${MARKER_CLOSE}`)
+  const suffix = wrapped ? `…\n${MARKER_CLOSE}` : '…'
+  const available = Math.floor(maxChars) - suffix.length
+  if (available < (wrapped ? MARKER_OPEN.length + 1 : 0)) return ''
+  const prefix = text.slice(0, available).replace(/[\uD800-\uDBFF]$/, '')
+  return prefix + suffix
 }
 
 /** Flatten selected text blocks from the step's offered messages. */
@@ -319,19 +342,51 @@ export function detectRole(prompt) {
 export function detectTaskRef(prompt) {
   const lines = String(prompt).split(/\r?\n/)
   const match = TASK_MARKER.exec(lines[1] ?? '')
-  const value = match?.[1]?.trim()
-  return value === '' ? undefined : value
+  // Trailing spaces can belong to the selected directory. Removing them could
+  // bind the child to a different task with a nearly identical name.
+  const value = match?.[1]
+  return value?.trim() ? value : undefined
 }
 
 /** Remove caller role/task lines and add the selected internal markers. */
 export function markRolePrompt(prompt, role, taskRef) {
   if (!ROLE_SET.has(role)) throw new TypeError(`unsupported Trellis role: ${String(role)}`)
+  if (typeof taskRef === 'string' && /[\r\n]/.test(taskRef)) throw new Error('Trellis task binding must fit on one line')
   const body = String(prompt)
     .replace(/^[ \t]*trellis-role:[ \t]*[a-z]+[ \t]*(?:\r?\n|$)/i, '')
     .replace(/^[ \t]*trellis-task:[ \t]*[^\r\n]+[ \t]*(?:\r?\n|$)/i, '')
     .trimStart()
-  const binding = typeof taskRef === 'string' && taskRef.trim() !== '' ? `trellis-task: ${taskRef.trim()}\n` : ''
+  const binding = typeof taskRef === 'string' && taskRef.trim() !== '' ? `trellis-task: ${taskRef}\n` : ''
   return `trellis-role: ${role}\n${binding}${body}`
+}
+
+function isChildSession(header) {
+  return header.origin === 'subagent' || header.delegationDepth > 0
+}
+
+function spawnMode(ctx) {
+  const provider = ctx.subagents?.getProvider?.('spawn')
+  if (provider?.continuable !== false && typeof provider?.prepareContinuable === 'function') return 'legacy'
+  if (provider?.continuable === true) return 'relay'
+  return undefined
+}
+
+// DSH 0.4 prepends its own text block to a parent's relay. Do not search arbitrary
+// blocks, user follow-ups or quoted tool output for something that looks like a role.
+function initialTaskPrompt(message, parentId, legacy) {
+  if (!validSessionId(parentId) || message?.role !== 'user') return undefined
+  const { source, content } = message
+  const first = content?.[0]
+  if (first?.type !== 'text' || typeof first.text !== 'string') return undefined
+  if (source?.kind === 'agent-message') {
+    if (source.senderSessionId !== parentId || source.form !== 'relay') return undefined
+    if (/^Agent [^\r\n]+ sent a message: $/.test(first.text)) {
+      return content[1]?.type === 'text' ? content[1].text : undefined
+    }
+    return first.text
+  }
+  if (legacy && source?.kind === 'user' && (source.senderSessionId === undefined || source.senderSessionId === parentId)) return first.text
+  return undefined
 }
 
 /** Create one identified, immutable context message for a dispatched child role. */
@@ -386,8 +441,66 @@ function configLimit(config, key, fallback, maximum) {
   return Math.min(value, maximum)
 }
 
+// ToolStep.capture runs before agent/pre-step in DSH 0.4. Registry lookups are
+// synchronous: check just the two markers and bounded metadata, never the workflow
+// or role documents. The async execution path below revalidates independently.
+function hasActiveTask(session) {
+  const cwd = session?.header?.cwd
+  if (typeof cwd !== 'string' || !cwd || !validSessionId(session.id)) return false
+  const regular = (path, limit = Infinity) => {
+    const info = statSync(path, { throwIfNoEntry: false })
+    return info?.isFile() && info.size <= limit
+  }
+  try {
+    let root = realpathSync.native(cwd)
+    if (!statSync(root).isDirectory()) return false
+    while (!statSync(join(root, '.trellis', 'workflow.md'), { throwIfNoEntry: false })) {
+      const parent = dirname(root)
+      if (root === parent) return false
+      root = parent
+    }
+    if (!regular(join(root, '.trellis', 'workflow.md')) || !regular(join(root, '.dsh/skills/trellis-start/SKILL.md'))) return false
+    const pointer = join(root, '.trellis/.runtime/sessions', `dsh_${session.id}.json`)
+    if (!regular(pointer, MAX_FILE_BYTES.pointer)) return false
+    const candidate = resolveTaskPath(root, parsePointer(readFileSync(pointer, 'utf8')))
+    if (!candidate) return false
+    const tasks = realpathSync.native(join(root, '.trellis/tasks'))
+    const task = realpathSync.native(candidate)
+    if (!isPathWithin(root, tasks) || !isPathWithin(tasks, task)) return false
+    const file = realpathSync.native(join(task, 'task.json'))
+    return isPathWithin(task, file) && regular(file, MAX_FILE_BYTES.task) &&
+      parseTaskRecord(readFileSync(file, 'utf8'), task) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** Include one stable definition while preserving inherited scope restrictions. */
+function scopedDispatch(ctx, tool, live) {
+  const checks = new WeakMap()
+  function visible(agent) {
+    if (!live()) return false
+    // As with DSH AgentToolRegistry, the unscoped catalog reserves the name for
+    // preset restrictions. It is not a model step; execution requires an Agent.
+    if (agent === undefined) return true
+    const session = agent?.session
+    if (!session?.header || isChildSession(session.header) || !spawnMode(ctx)) return false
+    const { seq } = session
+    const prior = checks.get(agent)
+    const now = performance.now()
+    if (Number.isSafeInteger(seq) && prior?.seq === seq && prior.session === session && now - prior.at < 100) return prior.active
+    const active = hasActiveTask(session)
+    checks.set(agent, { session, seq, at: now, active })
+    return active
+  }
+  return {
+    get: (name, scope) => name === tool.name && visible(scope) ? tool : undefined,
+    getAll: scope => visible(scope) ? [tool] : [],
+  }
+}
+
 /** Build the model-facing Trellis dispatcher using the loaded DSH tool factory. */
-export function createTrellisDispatchTool({ ctx, defineTool }) {
+export function createTrellisDispatchTool({ ctx, defineTool, live = () => true }) {
   const taskForAgent = async agent => activeTrellisTask(agent?.session?.header?.cwd, agent?.session?.id)
 
   return defineTool({
@@ -428,13 +541,13 @@ export function createTrellisDispatchTool({ ctx, defineTool }) {
     async execute(args, exec) {
       const parent = exec.agent
       if (parent === undefined) throw new Error('trellis_dispatch requires a calling Agent')
+      if (isChildSession(parent.session.header)) throw new Error('Trellis dispatch is limited to one level')
+      if (!live()) throw new Error('Trellis dispatch is no longer available')
       if (typeof args.prompt !== 'string' || args.prompt.trim() === '') throw new Error('trellis_dispatch prompt must not be empty')
       if (!ROLE_SET.has(args.role)) throw new Error(`unsupported Trellis role: ${String(args.role)}`)
       const active = await taskForAgent(parent)
       if (active === undefined) throw new Error('trellis_dispatch requires an active task in a DSH-initialized Trellis project')
       if (exec.signal.aborted) throw exec.signal.reason ?? new Error('Trellis dispatch was cancelled')
-      const provider = ctx.subagents?.getProvider?.('spawn')
-      if (typeof provider?.prepareContinuable !== 'function') throw new Error('the local DSH spawn subagent provider is unavailable')
       const parentCwd = parent.session.header.cwd
       const childCwd = await canonicalPath(typeof args.cwd === 'string' && args.cwd !== ''
         ? (isAbsolute(args.cwd) ? resolve(args.cwd) : resolve(parentCwd, args.cwd))
@@ -445,7 +558,12 @@ export function createTrellisDispatchTool({ ctx, defineTool }) {
       if (await findDshTrellisRoot(childCwd) !== active.root) {
         throw new Error('Trellis subagent cwd must use the same Trellis root as its parent; nested projects are not supported')
       }
+      const current = await taskForAgent(parent)
+      if (current?.taskPath !== active.taskPath || current.record.id !== active.record.id) {
+        throw new Error('The active Trellis task changed before dispatch; review it and retry')
+      }
       if (exec.signal.aborted) throw exec.signal.reason ?? new Error('Trellis dispatch was cancelled')
+      if (!live() || !spawnMode(ctx)) throw new Error('the local DSH spawn subagent provider is unavailable')
       const started = await ctx.subagents.startActivation({
         provider: 'spawn',
         label: args.description.trim().slice(0, 32) || `trellis-${args.role}`,
@@ -468,20 +586,25 @@ export async function apply(ctx, config, loadDshApisImpl = loadDshApis) {
   const roleBudget = configLimit(config, 'roleBudgetChars', 12000, 64 * 1024)
   const briefRoles = configValue(config, 'briefDispatchedRoles', true) !== false
   const turnState = new WeakMap()
+  const briefed = new WeakSet()
+  let legacyMessages = () => false
   let yamlLoad = () => undefined
   let createUserMessage
 
-  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next) => {
     const header = agent.session.header
-    const isChild = header.origin === 'subagent' || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)
 
-    if (isChild) {
-      if (!briefRoles || typeof createUserMessage !== 'function' || messages.length === 0 || signal.aborted) return next()
+    if (isChildSession(header)) {
+      if (!briefRoles || typeof createUserMessage !== 'function' || turn !== 1 || step !== 1 || briefed.has(agent) || signal.aborted) return next()
       let briefing
       try {
-        const role = detectRole(messageText(messages))
+        const legacy = legacyMessages()
+        const prompt = initialTaskPrompt(messages[0], header.parentSession, legacy)
+        if (typeof prompt !== 'string') return next()
+        const role = detectRole(prompt)
         if (role === undefined || typeof header.cwd !== 'string' || header.cwd === '' || typeof header.parentSession !== 'string') return next()
-        const boundTask = detectTaskRef(messageText(messages))
+        const boundTask = detectTaskRef(prompt)
+        if (boundTask === undefined && (!legacy || /^[ \t]*trellis-task:/i.test(prompt.split(/\r?\n/, 2)[1] ?? ''))) return next()
         const boundRoot = boundTask === undefined ? undefined : await findDshTrellisRoot(header.cwd)
         const active = boundTask === undefined
           ? await activeTrellisTask(header.cwd, header.parentSession)
@@ -497,6 +620,7 @@ export async function apply(ctx, config, loadDshApisImpl = loadDshApis) {
       if (downstream.kind !== 'enter') return downstream
       try {
         const contextMessage = createRoleContextMessage(briefing, createUserMessage)
+        briefed.add(agent)
         return { ...downstream, messages: [...downstream.messages, contextMessage] }
       } catch (error) {
         ctx.logger?.debug?.('Trellis role message could not be constructed', error)
@@ -534,10 +658,11 @@ export async function apply(ctx, config, loadDshApisImpl = loadDshApis) {
     const register = () => promptCtx.systemPrompt.context({
       name: 'trellis:workflow-state',
       order: 300,
+      interpolate: false,
       text: ({ agent }) => {
         if (agent === undefined) return ''
         const header = agent.session.header
-        if (header.origin === 'subagent' || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0)) return ''
+        if (isChildSession(header)) return ''
         return turnState.get(agent)?.text ?? ''
       },
     })
@@ -562,14 +687,31 @@ export async function apply(ctx, config, loadDshApisImpl = loadDshApis) {
   }
 
   const registerTool = toolCtx => {
-    if (typeof toolCtx.tools?.register !== 'function' || typeof toolCtx.subagents?.startActivation !== 'function') return
-    const definition = createTrellisDispatchTool({ ctx: toolCtx, defineTool: apis.defineTool })
-    const register = () => toolCtx.tools.register(definition, {
-      when: ({ agent, signal }) => {
-        if (signal.aborted || typeof toolCtx.subagents.getProvider?.('spawn')?.prepareContinuable !== 'function') return false
-        return activeTrellisTask(agent.session.header.cwd, agent.session.id).then(Boolean).catch(() => false)
-      },
-    })
+    if (typeof toolCtx.subagents?.startActivation !== 'function') return
+    const register = () => {
+      let enabled = true
+      const live = () => enabled
+      const definition = createTrellisDispatchTool({ ctx: toolCtx, defineTool: apis.defineTool, live })
+      const { tools } = toolCtx
+      let dispose
+      if (typeof tools?.include === 'function') {
+        dispose = tools.include(scopedDispatch(toolCtx, definition, live))
+      } else if (typeof tools?.register === 'function') {
+        // Older DSH accepts async per-Agent predicates instead of a live source.
+        dispose = tools.register(definition, {
+          async when({ agent, signal }) {
+            if (!enabled || signal.aborted || !agent?.session?.header || isChildSession(agent.session.header)) return false
+            const task = await activeTrellisTask(agent.session.header.cwd, agent.session.id).catch(() => undefined)
+            return enabled && !signal.aborted && task !== undefined && !!spawnMode(toolCtx)
+          },
+        })
+      } else return () => {}
+      legacyMessages = () => enabled && spawnMode(toolCtx) === 'legacy'
+      return () => {
+        enabled = false
+        if (typeof dispose === 'function') return dispose()
+      }
+    }
     if (typeof toolCtx.effect === 'function') toolCtx.effect(register, 'trellis-workflow-state.dispatch-tool')
     else register()
   }

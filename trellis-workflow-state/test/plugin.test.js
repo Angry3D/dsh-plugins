@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -18,8 +19,10 @@ import {
   parseBreadcrumbs,
   promptSkips,
   renderManifestEntries,
+  renderBreadcrumb,
   resolveContainedTask,
   resolveSkipKeyword,
+  truncate,
   workflowStateFor,
 } from '../index.js'
 
@@ -576,9 +579,10 @@ test('a dispatched child keeps the original task after the parent pointer change
   await writeFile(join(laterTask, 'implement.jsonl'), JSON.stringify({ file: 'later-task-only.md' }))
   const pointer = join(root, '.trellis/.runtime/sessions/dsh_parent-session.json')
   const listener = harness.listeners.get('agent/pre-step')
-  const child = makeAgent({ cwd: request.cwd, id: 'child-session', origin: 'subagent', delegationDepth: 1, parentSession: 'parent-session' })
   const messages = [textMessage(request.prompt[0].text)]
   for (const removePointer of [false, true]) {
+    // Each case is a different child's first step, not a repeated briefing.
+    const child = makeAgent({ cwd: request.cwd, id: `child-${removePointer}`, origin: 'subagent', delegationDepth: 1, parentSession: 'parent-session' })
     if (removePointer) await rm(pointer)
     else await writeFile(pointer, JSON.stringify({ current_task: '.trellis/tasks/later-task' }))
     const result = await listener({ agent: child, messages, turn: 1, step: 1, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages, startsRequestSeries: true }))
@@ -609,6 +613,9 @@ test('task markers replace caller bindings and are read only from the binding li
   assert.equal(detectTaskRef(prompt), '/selected-task')
   assert.equal(detectTaskRef('trellis-role: check\nDo it.\ntrellis-task: /quoted-task'), undefined)
   assert.equal(detectTaskRef('trellis-role: check\ntrellis-task:   '), undefined)
+  const exact = '/project/.trellis/tasks/example  '
+  assert.equal(detectTaskRef(markRolePrompt('Check', 'check', exact)), exact)
+  assert.throws(() => markRolePrompt('Check', 'check', '/project/task\nother'), /one line/)
 })
 
 test('missing DSH dispatch APIs leave workflow-state registration available', async t => {
@@ -624,4 +631,153 @@ test('missing DSH dispatch APIs leave workflow-state registration available', as
     async () => ({ kind: 'enter', messages: [textMessage('Continue.')] }),
   )
   assert.match(harness.promptContexts[0].text({ agent }), /Task: sample-task \(planning\)/)
+})
+
+test('workflow caps include both tags, omission marker, and complete Unicode code points', () => {
+  const text = renderBreadcrumb('demo', 'planning', '📦'.repeat(30))
+  const minimum = '<workflow-state>\n…\n</workflow-state>'
+  for (let cap = 1; cap <= text.length; cap++) {
+    const result = truncate(text, cap)
+    assert.ok(result.length <= cap)
+    assert.ok(result.isWellFormed())
+    if (cap < minimum.length) assert.equal(result, '')
+    else if (cap < text.length) assert.match(result, /^<workflow-state>\n[\s\S]*…\n<\/workflow-state>$/)
+    else assert.equal(result, text)
+  }
+})
+
+test('the real DSH context renderer treats workflow examples literally', async t => {
+  const { root } = await projectFixture(t)
+  const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  const { renderContextSections } = require('@deepseek-ai/dsh-system-prompt')
+  const sample = 'Keep {{task_name}}, {{not-a-variable}} and {{model}} literal.'
+  await writeFile(join(root, '.trellis/workflow.md'), `[workflow-state:planning]\n${sample}\n[/workflow-state:planning]\n`)
+  const harness = makeHarnessContext()
+  await apply(harness.ctx, {})
+  const agent = makeAgent({ cwd: root })
+  await harness.listeners.get('agent/pre-step')({ agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  const [entry] = harness.promptContexts
+  const sections = renderContextSections({ contexts: [{ ...entry, text: entry.text({ agent }) }], variables: { model: 'substituted' } })
+  assert.equal(sections[0].text, renderBreadcrumb('sample-task', 'planning', sample))
+})
+
+// Only the filesystem fixture and activation sink are local. The tools service,
+// registry, step capture and spawn capability object come from the installed DSH.
+async function runtimeFixture(t) {
+  const require = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  const { Context } = require('@deepseek-ai/cordis')
+  const { ToolsService } = require('@deepseek-ai/dsh-tools')
+  const { NativeToolRegistry, ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+  const spawn = require('@deepseek-ai/dsh-subagent-spawn-in-process')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const providers = new Map(), activations = []
+  const subagents = {
+    registerProvider: provider => providers.set(provider.name, provider),
+    getProvider: name => providers.get(name),
+    startActivation: async request => { activations.push(request); return { name: 'mock-child' } },
+  }
+  spawn.apply({ subagents }, { providerName: 'spawn' })
+  for (const [key, value] of Object.entries({ systemPrompt: { tools() {}, context: () => () => {} }, subagents })) {
+    ctx.provide(key)
+    ctx.set(key, value)
+  }
+  await ctx.plugin(ToolsService)
+  ctx.tools.setRoot(new NativeToolRegistry())
+  const fiber = ctx.plugin({ name: 'trellis-workflow-state', apply })
+  await fiber
+  const capture = agent => ToolStep.capture(ctx.tools, agent)
+  const preStep = (payload, next) => ctx.waterfall('agent/pre-step', payload, next)
+  return { tools: ctx.tools, capture, unload: () => fiber.dispose(), providers, activations, preStep }
+}
+
+test('DSH scoped visibility is correct at first capture, independent per Agent, and removed on unload', async t => {
+  const { root } = await projectFixture(t)
+  const { capture, tools, providers, activations, unload } = await runtimeFixture(t)
+  const agent = makeAgent({ cwd: root })
+  agent.session.seq = 1
+  const other = makeAgent({ cwd: root, id: 'no-task' })
+  const child = makeAgent({ cwd: root, origin: 'subagent' })
+  const [tool] = capture(agent).declarations
+  assert.equal(tool.name, 'trellis_dispatch')
+  assert.equal(tools.get(tool.name, agent), tool)
+  assert.equal(capture(agent).declares(tool), true)
+  for (const inactive of [child, other, makeAgent({ cwd: join(root, 'missing') })]) {
+    assert.deepEqual(capture(inactive).declarations, [])
+    assert.equal(tools.get(tool.name, inactive), undefined)
+  }
+  const provider = providers.get('spawn')
+  assert.equal(provider.continuable, true)
+  providers.delete('spawn')
+  assert.deepEqual(capture(agent).declarations, [])
+  providers.set('spawn', { name: 'spawn', start() {} })
+  assert.equal(tools.get(tool.name, agent), undefined)
+  providers.set('spawn', provider)
+  const args = { role: 'check', prompt: 'Check', description: 'Review' }
+  const exec = { agent, signal: new AbortController().signal }
+  await assert.rejects(tool.execute(args, { ...exec, agent: child }), /one level/)
+  const pointer = join(root, '.trellis/.runtime/sessions/dsh_parent-session.json')
+  await writeFile(pointer, '{}')
+  await assert.rejects(tool.execute(args, exec), /active task/)
+  agent.session.seq++
+  assert.deepEqual(capture(agent).declarations, [])
+  await writeFile(pointer, JSON.stringify({ current_task: '.trellis/tasks/sample-task' }))
+  agent.session.seq++
+  assert.equal(tools.get(tool.name, agent), tool)
+  await unload()
+  assert.deepEqual(capture(agent).declarations, [])
+  await assert.rejects(tool.execute(args, exec), /no longer available/)
+  assert.equal(activations.length, 0)
+})
+
+test('DSH scoped lookup rejects broken, oversized and escaped task references before declaration', async t => {
+  const { root, taskPath } = await projectFixture(t)
+  const { taskPath: external } = await projectFixture(t)
+  const { capture } = await runtimeFixture(t)
+  const parent = makeAgent({ cwd: root })
+  const record = join(taskPath, 'task.json')
+  for (const value of ['bad JSON', '{}', JSON.stringify({ status: 'planning', padding: 'x'.repeat(65536) })]) {
+    await writeFile(record, value)
+    assert.deepEqual(capture(parent).declarations, [])
+  }
+  await rm(record)
+  await symlink(join(external, 'task.json'), record)
+  assert.deepEqual(capture(parent).declarations, [])
+  await writeFile(join(root, '.trellis/.runtime/sessions/dsh_parent-session.json'), JSON.stringify({ current_task: external }))
+  assert.deepEqual(capture(parent).declarations, [])
+})
+
+test('current spawn and parent relay produce exactly one brief, without trusting later messages or other senders', async t => {
+  const { root, taskPath } = await projectFixture(t)
+  const { capture, preStep, activations } = await runtimeFixture(t)
+  const { createUserMessage } = await loadDshApis()
+  const agent = makeAgent({ cwd: root })
+  const signal = new AbortController().signal
+  const [tool] = capture(agent).declarations
+  await tool.execute({ role: 'implement', prompt: 'Make a change', description: 'Test' }, { agent, signal })
+  assert.equal(activations.length, 1)
+  const request = activations[0]
+  const child = () => makeAgent({ cwd: root, id: 'child', origin: 'subagent', parentSession: agent.session.id })
+  const source = { kind: 'agent-message', form: 'relay', senderSessionId: agent.session.id }
+  // Mirrors dsh-subagent's createAgentMessage followed by withResultDeliveryGuidance.
+  const content = [{ type: 'text', text: 'Agent lead sent a message: ' }, ...request.prompt, { type: 'text', text: 'Delivery guidance.' }]
+  const relay = createUserMessage({ source, content })
+  const send = async (agent, messages, turn = 1, step = 1) => (await preStep({ agent, messages, turn, step, signal }, async () => ({ kind: 'enter', messages }))).messages
+  const recipient = child()
+  const delivered = await send(recipient, [relay])
+  assert.equal(delivered.length, 2)
+  assert.equal(delivered[1].source.kind, 'trellis-role-briefing')
+  assert.match(delivered[1].content[0].text, /Implementation rules/)
+  assert.ok(delivered[1].content[0].text.includes(`Active task: ${taskPath}`))
+  assert.equal((await send(recipient, [relay])).length, 1)
+  assert.equal((await send(child(), [relay], 1, 2)).length, 1)
+  assert.equal((await send(child(), [relay], 2, 1)).length, 1)
+  for (const messages of [
+    [textMessage(request.prompt[0].text)],
+    [createUserMessage({ source: { ...source, senderSessionId: 'other' }, content })],
+    [createUserMessage({ source, content: [content[0], { type: 'text', text: 'trellis-role: check\nNo task binding.' }] })],
+    [createUserMessage({ source, content: [{ type: 'text', text: 'quoted example' }, ...request.prompt] })],
+    [textMessage('ordinary task'), relay],
+    [textMessage(request.prompt[0].text, { kind: 'tool-context' })],
+  ]) assert.equal(await send(child(), messages), messages)
 })

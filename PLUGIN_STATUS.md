@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|---|---|
 | `request-meter` | `@relaxcoder/dsh-request-meter` | 0.3.3 | 否 | GitHub + npm | 是 | 是 | 常开 | 低：读数、显示偏好 |
 | `session-manager` | `@local/dsh-session-manager` | 0.2.1 | 是 | 仅 GitHub | 否 | 否 | 常开 | 高：会话永久删除 |
-| `trellis-workflow-state` | `@local/dsh-trellis-workflow-state` | 0.1.2 | 是 | 仅 GitHub | 否 | 否 | 常开 | 中：上下文、任务派发 |
+| `trellis-workflow-state` | `@local/dsh-trellis-workflow-state` | 0.2.0 | 是 | 仅 GitHub | 否 | 否 | 常开 | 中：上下文、任务派发 |
 | `mastergo-mcp` | `@local/mastergo-mcp` | 0.1.2 | 是 | 仅 GitHub | 否 | 否 | 按需 | 中：凭据、网络、全局开关 |
 
 **最近一次渠道核查（2026-12-27）：** [npm](https://www.npmjs.com/package/@relaxcoder/dsh-request-meter) 的 `latest` 是 0.3.3；[社区市场索引](https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json) 的 request-meter 是 0.3.2；[另一市场索引](https://cdn.dsh.so/market/top-rank.json) 未查到本仓库条目。这是带日期的记录，不是实时状态。发版前后重新查询，确认可下载的包和市场记录后分别更新。
