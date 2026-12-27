@@ -22,31 +22,26 @@ plugin_manager  action:set_bundle  target:@local/mastergo-mcp  enabled:false
 
 注意两点：
 
-- 开启后工具会在 **后续轮次** 可用；实际工具呈现由 DSH 的配置与策略决定。
+- **已启用不等于已连接。** 连接成功后才会在后续轮次提供工具；实际工具呈现由 DSH 的配置与策略决定。
 - 粒度是整个 profile：开着时，`desktop` 下其他会话也可以使用这份服务，不只当前对话。
 
 ## 使用约定
 
-用户只是偶尔用，所以 agent 开启这个 bundle 时必须遵守：
-
-1. **只为当前任务开启**，不做"先开着备用"。
-2. **任务收尾就关**：结果交付完、或用户说不用了，立即 `enabled:false`，并在回复里明确说"已关闭"。
-3. **发现即清理**：如果后续对话明显与设计稿无关，而它仍处于开启状态，第一件事就是关掉。
-4. 开启时在回复里提醒一句"用完我会关"，让用户知道这是个有始有终的动作。
-
-原因：常驻成本对整个 profile 的所有会话生效，而不只是当前这条对话。
+1. 设计任务开始前，先确认开关状态。原本已开启就直接使用，不要在结束时替别人关闭。
+2. 原本关闭时，只在当前任务需要且用户授权后临时开启，并说明会影响整个 profile。
+3. 只恢复本任务亲自改变的状态。结束前再检查一次；若其他会话仍需使用、用户改过开关或归属不明，先询问，不要自动关闭。报告实际结果，不能凭会话内容推断是否该关。
 
 ## 常驻成本
 
-以下是此前连接时的观测值，上游工具和 DSH 的按需呈现方式可能影响实际请求；它们不是每次请求固定增加的 token 数：
+以下是此前连接时的观测值，不是每次请求固定增加的 token 数：
 
 | 内容 | 字节 |
 |---|---|
 | server instructions（DSL 工作流说明） | 46,986 |
 | 15 个工具的 schema + 描述 | 47,510 |
-| **合计** | **~94 KB ≈ 2 万 tokens / 轮** |
+| **合计** | **94,496 字节** |
 
-其中 `mcp__getDesignSections` 一个工具就占 9,869 字节。
+本包使用 `toolLoading: eager`，仅在需要时开启整个插件。[DSH 0.3.0-rc.1 的 MCP 说明](https://unpkg.com/@deepseek-ai/dsh-mcp-client@0.3.0-rc.1/README.md#known-limitations-and-deferred-work)和 0.4.0-rc.1 均支持按需加载，但按需加载的工具不受继承的 `tools.restrict()` 名单过滤。MasterGo 包含设计稿回写功能，不能为了节省上下文而改变这层限制。按需加载也不会省掉服务指令，实际开销取决于工具、模型与会话策略。
 
 ## 工具
 
@@ -67,7 +62,8 @@ plugin_manager  action:set_bundle  target:@local/mastergo-mcp  enabled:false
 ## 配置要点
 
 - `command: npx`，`args: ['-y', '@mastergo/magic-mcp@0.2.26', '--no-prefix']`——**锁版本**，避免上游升级改坏工具名。
-- `MG_MCP_TOKEN` 不写在配置里，而是 `'${credential:MG_MCP_TOKEN}'`：配合 `expandTemplates: true`，由 DSH 的 credentials 服务在运行时解析，并在诊断信息里脱敏。值存在 `~/.dsh/.credentials.yaml` 的 `refs:` 下（0600，不在本仓库内）。换账号只改那一处，不用动代码。
+- 配置只保存 `'${credential:MG_MCP_TOKEN}'`。通过 DSH 凭据服务保存或更新 `MG_MCP_TOKEN`，不要将令牌写入仓库。`expandTemplates: true` 使客户端在运行时解析引用，并在诊断信息中脱敏。
+- `failOnStartupError: false`：凭据服务正常但尚未设置令牌时，客户端会保持 `waiting-credentials`，收到对应的凭据更新通知后重新解析并尝试连接。其他初次连接故障也交给 DSH 的重试策略处理；若一直没有工具，请检查连接日志、网络和 `npx`，修复后按需重载。凭据服务本身不可用与缺少令牌是两种不同的故障。
 - `maxInstructionBytes: 65536`：上游 instructions 是 46,986 字节，超过 DSH 默认的 32,768 会被拒绝连接。这个值不能调回默认。
 - `toolCallTimeoutMs: 180000`：大图层 DSL 返回慢。
 
@@ -76,4 +72,11 @@ plugin_manager  action:set_bundle  target:@local/mastergo-mcp  enabled:false
 - **单图层 20 MB 上限**：超限返回错误码 10017，此时应改用 `getPageLayers` 拆分，不要重试同一个。
 - **冷启动 ~10 秒**：`npx` 解析包 + MCP 握手，之后正常。
 - **URL 带 `page_id` 时** 必须先用 `getPageLayers` 枚举顶层图层；带 `layer_id` 才能直接取。
-- Codex 里也有一份同样的配置，偶尔用一次直接在 Codex 那边用更省事。
+
+## 离线测试
+
+从仓库根目录运行以下命令。测试使用内存中的模拟凭据服务，不读取真实令牌，不运行 `npx` 或访问 MasterGo。
+
+```bash
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test mastergo-mcp/test/*.mjs
+```

@@ -8,7 +8,9 @@ It starts `npx -y @mastergo/magic-mcp@0.2.26 --no-prefix` over stdio and registe
 
 ## Activation and network access
 
-Enable or disable the bundle on the sidebar **Plugins** page. The plugin list under **Settings** is read-only. Enable it only for a design task and disable it when that task is finished; enabled tools become available on a later turn. This affects the whole profile, including its other sessions.
+The sidebar **Plugins** switch affects the whole profile, including other sessions. Check its previous state and only enable it when needed and authorized. Leave it on if it was already on. Only undo changes made by this task; if the user changed the switch, other sessions still need it or ownership is unclear, ask before disabling it.
+
+**Enabled does not mean connected.** If the credential provider is available but `MG_MCP_TOKEN` is missing, the client waits for credentials. When you save the token through DSH, the client retries on the change notification. Other initial connection failures also follow DSH's retry policy. Tools can appear on later turns only after a successful connection.
 
 “Normally disabled” describes this repository's usage convention. The bundle patch does not force new installations to start disabled, and this document does not report the current live enable state.
 
@@ -31,7 +33,7 @@ When the link carries a `page_id`, the service asks the agent to enumerate top-l
 
 ## Known limits
 
-- **A token is required**: the service authenticates with `MG_MCP_TOKEN`. The configuration only contains `'${credential:MG_MCP_TOKEN}'`; the real value lives under `refs:` in `~/.dsh/.credentials.yaml` and is resolved at runtime by the credentials service. Change it there to switch accounts; a credential change reconnects automatically.
+- **A token is required**: the configuration contains only the reference `'${credential:MG_MCP_TOKEN}'`. Update the token through DSH's credential store; never paste it into chat or source files. If tools remain unavailable, check connection logs, network access and `npx`, then reload as needed.
 - **20 MB per layer**: a layer over the limit returns error code 10017. Use `getPageLayers` to split it into smaller layers instead of retrying the same call.
 - **The first call is slow**: `npx` has to resolve the package and complete the handshake, so a cold start can take a dozen seconds; the server is also slow to return the DSL for a large layer, which is why one tool call is allowed 180 seconds.
 - **Tool names have a double prefix**: upstream names the tool `mcp__getDesignSections` itself, so it arrives as `mcp__mastergo__mcp__getDesignSections`. Calls are unaffected.

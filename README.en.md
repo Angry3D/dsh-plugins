@@ -53,7 +53,7 @@ Test suites live in `test/` beside the packages that have them. Run them with th
 Electron binary that ships with DSH, not a system `node`:
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js mastergo-mcp/test/*.mjs
 ```
 
 Several tests resolve DSH packages from inside `app.asar`, which an ordinary

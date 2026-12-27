@@ -48,7 +48,7 @@ profile 会记录一条 `link:` 依赖，因此本仓库始终是唯一源码，
 测试放在有测试的包的 `test/` 目录下。要用 DSH 自带的 Electron 可执行文件来跑，不能用系统的 `node`：
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js mastergo-mcp/test/*.mjs
 ```
 
 部分测试需要从 `app.asar` 内部解析 DSH 的包，普通 Node 运行时读不到这些文件。

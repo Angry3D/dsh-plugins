@@ -4,11 +4,9 @@
       config:
         serverName: mastergo
         transport: stdio
-        # Resolve ${credential:...} below through the credentials provider and
-        # redact every resolved value from diagnostics. The token itself lives
-        # in ~/.dsh/.credentials.yaml (0600, outside this repository); a
-        # missing value parks the server in `waiting-credentials` instead of
-        # failing startup, and updating the stored value reconnects it.
+        # Keep individual tools visible to inherited DSH tool restrictions.
+        toolLoading: eager
+        # Resolve the token through DSH, never from this repository.
         expandTemplates: true
         command: npx
         args:
@@ -18,7 +16,9 @@
         env:
           API_BASE_URL: 'https://mastergo.com'
           MG_MCP_TOKEN: '${credential:MG_MCP_TOKEN}'
-        failOnStartupError: true
+        # Keep the client alive in waiting-credentials if the token is missing.
+        # Other initial connection failures also use DSH's retry policy.
+        failOnStartupError: false
         startupTimeoutMs: 120000
         toolCallTimeoutMs: 180000
         maxInstructionBytes: 65536

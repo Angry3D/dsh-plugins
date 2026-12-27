@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MasterGo design bridge",
-    "description": "Connects MasterGo's MCP server so the agent can read design layers, fetch design DSL, render layers, and pull exported assets.",
+    "description": "Read MasterGo designs, render layers and fetch exported assets. The switch affects all sessions in the profile. The client waits for a missing token; tools require a successful connection.",
     "detail": "docs/DETAIL.en.md"
   }
 }

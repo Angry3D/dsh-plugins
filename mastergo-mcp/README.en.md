@@ -28,40 +28,38 @@ stays, and the credential stays in the credential store.
 
 Two things to know:
 
-- Once enabled, the tools become available on **later turns**. Which tools are
-  actually presented is decided by DSH's configuration and policy.
+- **Enabled does not mean connected.** Only after a successful connection can tools
+  appear on later turns, subject to DSH's configuration and policy.
 - The granularity is the whole profile: while it is on, other Sessions under
   `desktop` can use the server too, not only the current conversation.
 
 ## Usage rules
 
-The user only reaches for this occasionally, so an agent that turns the bundle on
-must follow these:
-
-1. **Enable it for the current task only.** Never "leave it on just in case".
-2. **Turn it off when the task ends** — as soon as the result is delivered or the
-   user says it is no longer needed, set `enabled:false` and say so in the reply.
-3. **Clean up on discovery.** If a later conversation is clearly unrelated to
-   design work and the bundle is still on, switch it off first.
-4. Say "I'll turn it off when we're done" when enabling, so the user knows the
-   action has a beginning and an end.
-
-The reason: the resident cost applies to every Session in the profile, not just
-this conversation.
+1. Check the previous state before starting a design task. If already enabled,
+   use it without turning it off afterward.
+2. If disabled, enable it temporarily only when needed and authorized by the user.
+   Explain that the change affects the entire profile.
+3. Only undo changes made by this task. Check again before restoring the switch.
+   If other sessions still need it, the user changed it, or ownership is unclear,
+   ask before disabling it. Report the actual result; never infer ownership from
+   the topic of a conversation.
 
 ## Resident cost
 
-These are observations from an earlier connection. Upstream tools and DSH's
-on-demand presentation can change what is actually sent; they are not a fixed
-per-request token increase.
+These are observations from an earlier connection, not a fixed per-request token increase.
 
 | Content | Bytes |
 |---|---|
 | Server instructions (DSL workflow notes) | 46,986 |
 | Schema and descriptions of 15 tools | 47,510 |
-| **Total** | **~94 KB ≈ 20k tokens per turn** |
+| **Total** | **94,496 bytes** |
 
-One tool alone, `mcp__getDesignSections`, accounts for 9,869 bytes.
+The bundle uses `toolLoading: eager`; enable the bundle only when needed. Both
+[DSH 0.3.0-rc.1](https://unpkg.com/@deepseek-ai/dsh-mcp-client@0.3.0-rc.1/README.md#known-limitations-and-deferred-work)
+and 0.4.0-rc.1 support on-demand loading, but inherited `tools.restrict()` masks
+do not filter tools loaded that way. MasterGo includes write-back operations,
+so the bundle preserves existing restrictions rather than trading them for fewer
+tool definitions. Server instructions still cost context with either strategy.
 
 ## Tools
 
@@ -93,11 +91,15 @@ offer that switch today.
 
 - `command: npx`, `args: ['-y', '@mastergo/magic-mcp@0.2.26', '--no-prefix']` —
   **pinned on purpose**, so an upstream upgrade cannot break the tool names.
-- `MG_MCP_TOKEN` is not written into the configuration; it is
-  `'${credential:MG_MCP_TOKEN}'`. With `expandTemplates: true`, DSH's credentials
-  service resolves it at runtime and redacts it in diagnostics. The value lives
-  under `refs:` in `~/.dsh/.credentials.yaml` (0600, outside this repository).
-  Switching accounts touches that one place, not the code.
+- Store or update `MG_MCP_TOKEN` in DSH's credential store, never in the repository.
+  The configuration holds only `'${credential:MG_MCP_TOKEN}'`. With `expandTemplates: true`,
+  the client resolves it at runtime and redacts it from diagnostics.
+- `failOnStartupError: false` keeps the client in `waiting-credentials` when the
+  provider is available but the token is missing. A notification for that reference
+  triggers another lookup and a connection attempt if configured. Other initial
+  connection failures also follow DSH's retry policy. If tools remain unavailable,
+  check connection logs, network access and `npx`, then reload as needed. A missing
+  credential provider is a separate failure from a missing token.
 - `maxInstructionBytes: 65536`: upstream's instructions are 46,986 bytes, above
   DSH's 32,768 default, which would refuse the connection. Do not put this back
   to the default.
@@ -111,5 +113,12 @@ offer that switch today.
   handshake; after that it is normal.
 - **With `page_id` in the URL** you must enumerate top-level layers with
   `getPageLayers` first; only a `layer_id` can be fetched directly.
-- The same configuration also exists in Codex. For occasional use, driving it
-  there is less effort.
+
+## Offline tests
+
+Run from the repository root. Tests use an in-memory credential stub, never read real
+tokens, and do not run `npx` or contact MasterGo.
+
+```bash
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test mastergo-mcp/test/*.mjs
+```
