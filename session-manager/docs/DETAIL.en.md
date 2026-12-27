@@ -10,6 +10,8 @@ Open **Settings → Session manager** to filter sessions by name, workspace and 
 
 Bulk actions process one selection at a time. Progress counts rows processed, not just successful operations.
 
+Bulk deletion skips restored, missing or busy sessions. A failed check, a scope change, a connection error or an uncertain deletion stops the remaining requests. There is no automatic retry.
+
 ## What gets deleted?
 
 **Deletion cannot be undone.** Only an archived session can be selected as the root of a deletion. DSH also deletes its subagent and side-conversation descendants, following both kinds of links recursively. **Those descendants need not be archived or visible in the filtered list.** Ordinary forks and rewind branches are not deleted with their parent.
@@ -24,6 +26,8 @@ For example, suppose an archived session has an unarchived side conversation and
 
 ## Compatibility and safeguards
 
-Starting with plugin 0.2.0, the DSH range is `>=0.4.0-rc.1 <1.0.0-0`. During deletion the plugin blocks overlapping plugin deletions, restores and new model steps for the affected sessions. Preflight and deletion are not atomic. Avoid starting related work in another window while deletion is in progress.
+The DSH range is `>=0.4.0-rc.1 <1.0.0-0`. In 0.2.1 preflight waits up to 10 seconds. Model steps proceed during preflight; observing a related step cancels the deletion instead. The plugin checks the scope again before handing off to DSH. Only then does it block new steps for affected sessions. Both phases guard against overlapping plugin deletions and restores of affected sessions.
+
+Preflight and DSH deletion are not atomic. Avoid starting related work in another window. If DSH returns a different set, the UI reports the confirmed count and asks you to review the list. Do the same if a request times out after 60 seconds: disconnecting cannot undo a deletion already handed to DSH.
 
 The plugin calls DSH's `workspaceRegistry.deleteSession`. DSH requests that related work stop, acquires write locks, deletes session history and updates workspace, archive and pin records. The plugin no longer removes directories, clears caches or prunes stale archive marks itself. There is no fallback to the old deletion path.

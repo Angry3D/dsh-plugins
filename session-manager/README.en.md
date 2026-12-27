@@ -4,7 +4,7 @@
 
 Open **Settings → Session manager** to filter sessions by name, workspace and archive status. Archive, restore or permanently delete a selection with per-row progress. The **…** menu on an archived session also offers deletion.
 
-Plugin 0.2.0 targets DSH `>=0.4.0-rc.1 <1.0.0-0`. For a local installation, select this directory under **Plugins → Add plugin**.
+Plugin 0.2.1 targets DSH `>=0.4.0-rc.1 <1.0.0-0`. For a local installation, select this directory under **Plugins → Add plugin**.
 
 ## Before you confirm deletion
 

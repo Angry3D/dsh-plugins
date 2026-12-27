@@ -10,7 +10,10 @@ const pageMarker = '      /** Re-read the Host catalog and Workspace rows after 
 const confirmMarker = '      if (confirm.getSnapshot().open) return'
 for (const marker of [dictionaryMarker, pageMarker, confirmMarker]) assert.equal(original.split(marker).length, 2)
 const source = original
-  .replace(dictionaryMarker, `    globalThis.__test = { DICTIONARY, decodeDeletion, deletionNotice, deletionFailure, PurgeMenuItem, SessionManagerSection, useDeleteAvailable, refreshCatalog, runConfirm };\n${dictionaryMarker}`)
+  .replace(dictionaryMarker, `    globalThis.__test = {
+    DICTIONARY, decodeDeletion, deletionNotice, deletionFailure, PurgeMenuItem, SessionManagerSection,
+    useDeleteAvailable, refreshCatalog, runConfirm, closeConfirm, dialog: () => confirm.getSnapshot(), filterMenuPosition,
+  };\n${dictionaryMarker}`)
   .replace(pageMarker, `      globalThis.__page = { deleteOne, batchDelete, toggleArchive, batchToggleArchive, rows };\n${pageMarker}`)
   .replace(confirmMarker, `${confirmMarker}\n      globalThis.__confirmation = options;`)
 
@@ -18,6 +21,7 @@ const complete = id => ({ status: 200, body: { ok: true, deleted: [id], failed: 
 function harness({ language = 'en', responses = [], selected = ['root'], ids = ['root'], archived = ids, summaries = {}, canDelete = true } = {}) {
   let definition, cursor = 0, responseIndex = 0, refreshed = 0, menuMode = false
   const states = [], requests = [], mutations = [], effects = [], progress = []
+  const timers = new Map()
   const React = {
     Component: class {}, memo: value => value,
     createElement: (type, props, ...children) => ({ type, props, children }),
@@ -35,12 +39,18 @@ function harness({ language = 'en', responses = [], selected = ['root'], ids = [
   }
   const context = {
     window: { __ModuleLoader__: { load(value) { definition = value } } },
-    setTimeout(fn) { queueMicrotask(fn); return 0 }, clearTimeout() {},
+    setTimeout(fn, ms) {
+      if (ms === 0) queueMicrotask(fn)
+      else timers.set(fn, ms)
+      return fn
+    },
+    clearTimeout(fn) { timers.delete(fn) },
     AbortController,
     async fetch(route, init) {
       requests.push({ route, ...init })
       const outcome = responses[responseIndex++]
       if (outcome instanceof Error) throw outcome
+      if (typeof outcome === 'function') return outcome()
       if (outcome === undefined) throw new Error('fixture response missing')
       return new Response(outcome.raw ?? JSON.stringify(outcome.body), { status: outcome.status, headers: { 'content-type': 'application/json' } })
     },
@@ -64,11 +74,15 @@ function harness({ language = 'en', responses = [], selected = ['root'], ids = [
     async unarchiveSession(id) { mutations.push(['restore', id]) },
   }
   return {
-    api, copy, context, states, requests, mutations, effects, sessions, progress, get refreshed() { return refreshed },
-    menu() {
+    api, copy, context, states, requests, mutations, effects, sessions, progress, timers, get refreshed() { return refreshed },
+    expire(ms) {
+      assert.deepEqual([...timers.values()], [ms])
+      timers.keys().next().value()
+    },
+    menu(displayTitle = 'Root') {
       cursor = 0
       menuMode = true
-      const element = api.PurgeMenuItem({ sessionId: 'root', displayTitle: 'Root', t, useWorkspaces: select => select(workspaces.list.getSnapshot()), useMenuOpenState: () => [true, () => {}], refresh: () => api.refreshCatalog(sessions) })
+      const element = api.PurgeMenuItem({ sessionId: 'root', displayTitle, t, useWorkspaces: select => select(workspaces.list.getSnapshot()), useMenuOpenState: () => [true, () => {}], refresh: () => api.refreshCatalog(sessions) })
       if (!element) return null
       element.props.onClick()
       return context.__confirmation.onConfirm
@@ -103,9 +117,52 @@ test('capability probe uses read-only GET; only an explicit true from a successf
     assert.equal(h.requests[0].route, '/api/session-manager/capabilities')
     assert.equal(h.requests[0].method ?? 'GET', 'GET')
     assert.equal(h.states[0], enabled)
+    assert.equal(h.timers.size, 0)
     cleanup()
     assert.ok(h.requests[0].signal.aborted)
   }
+})
+
+const hanging = () => new Promise(() => {})
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+test('a stalled capability probe fails closed, while cleanup cancels without updating an unmounted page', async () => {
+  for (const unmount of [false, true]) {
+    const h = harness({ responses: [hanging] })
+    h.api.useDeleteAvailable()
+    const cleanup = h.effects[0]()
+    if (unmount) cleanup()
+    else h.expire(5_000)
+    await flush()
+    assert.equal(h.states[0], unmount ? null : false)
+    assert.equal(h.requests[0].signal.aborted, true)
+    assert.equal(h.timers.size, 0)
+  }
+})
+
+test('the filter popup fits above a low anchor and stays inside narrow viewports', () => {
+  const { filterMenuPosition } = harness().api
+  const above = filterMenuPosition({ left: 25, width: 240, top: 139, bottom: 171 }, 220, 190)
+  assert.equal(above.bottom, 55)
+  assert.ok(above.maxHeight + above.bottom <= 190)
+  assert.ok(above.left >= 0 && above.left + above.width <= 220)
+  const below = filterMenuPosition({ left: 8, width: 170, top: 20, bottom: 52 }, 320, 240)
+  assert.equal(below.top, 56)
+  assert.ok(below.top + below.maxHeight <= 240)
+})
+
+test('the Settings layout allows controls to wrap and the outer column to scroll instead of collapsing the list', () => {
+  const ids = ['root', 'active']
+  const { tree } = harness({ ids, selected: ids, archived: ['root'] }).page()
+  const filters = tree.children.find(child => child?.props?.style?.display === 'grid')
+  const toolbar = tree.children.find(child => child?.props?.style?.flexWrap === 'wrap')
+  const table = tree.children.find(child => child?.props?.role === 'table')
+  assert.match(filters.props.style.gridTemplateColumns, /auto-fit.*min\(100%,/)
+  assert.equal(toolbar.children.filter(item => item?.type === 'button').length, 3)
+  assert.equal(toolbar.props.style.height, undefined)
+  assert.equal(tree.props.style.overflow, 'auto')
+  assert.ok(parseFloat(table.props.style.minHeight) > 0)
+  assert.equal(table.children.find(item => item?.props?.role === 'rowgroup').props.tabIndex, 0)
 })
 
 test('unknown or unavailable deletion hides the menu and blocks only deletion in Settings', async () => {
@@ -137,6 +194,7 @@ test('only archived roots are submitted; ordinary forks and rewinds remain indep
   page.deleteOne(page.rows[1])
   assert.equal(h.context.__confirmation, undefined)
   page.batchDelete()
+  assert.equal(h.context.__confirmation.title, h.copy.confirmTitle.replace('{n}', '1'))
   assert.deepEqual([...h.context.__confirmation.lines], ['root'])
   assert.match(h.context.__confirmation.note, /2 unarchived/)
   assert.match(h.copy.confirmChildren, /subagent.*side conversations.*unarchived.*forks.*rewind/)
@@ -147,6 +205,31 @@ test('only archived roots are submitted; ordinary forks and rewinds remain indep
   assert.equal(h.requests[0].headers['content-type'], 'application/json')
   assert.equal(h.requests[0].method, 'POST')
   assert.equal(harness({ archived: [] }).menu(), null)
+})
+
+test('confirmation counts only submitted roots and disambiguates duplicate or unnamed sessions', () => {
+  for (const language of ['zh', 'en']) {
+    const ids = ['root', 'session-left-11111111', 'session-right-11111111', 'session-22222222', 'other']
+    const archived = ids.slice(0, 4)
+    const h = harness({ language, ids, archived, selected: ids, summaries: {
+      root: { title: '', displayTitle: '' },
+      [ids[1]]: { title: 'Same' }, [ids[2]]: { title: 'Same' },
+      [ids[3]]: { title: 'Dup' }, other: { title: 'Dup' },
+    } })
+    const page = h.page()
+    page.batchDelete()
+    assert.equal(h.context.__confirmation.title, h.copy.confirmTitle.replace('{n}', '4'))
+    assert.deepEqual([...h.context.__confirmation.lines], [
+      `${h.copy.unnamed} · root`, `Same · ${ids[1]}`, `Same · ${ids[2]}`, 'Dup · …22222222',
+    ])
+    h.api.closeConfirm()
+    page.deleteOne(page.rows[3])
+    assert.equal(h.context.__confirmation.lines[0], 'Dup · …22222222')
+    h.api.closeConfirm()
+    h.menu('')
+    assert.equal(h.context.__confirmation.lines[0], `${h.copy.unnamed} · root`)
+    assert.equal(h.requests.length, 0)
+  }
 })
 
 test('decoder refuses HTTP errors, invalid JSON, malformed arrays, and incomplete success claims', () => {
@@ -186,10 +269,75 @@ test('known refusals and interrupted work use translated explanations', () => {
       ['in-use', copy.inUse], ['not-archived', copy.notArchived], ['interrupted', copy.notFinished],
       ['delete-unavailable', copy.deleteUnavailable], ['unknown-session', copy.unknownSession],
       ['activity-unavailable', copy.activityUnavailable], ['list-failed', copy.listFailed], ['invalid-response', copy.invalidResponse],
+      ['scope-changed', copy.scopeChanged], ['preflight-timeout', copy.preflightTimeout], ['deletion-busy', copy.deletionBusy],
     ]) {
       const result = api.decodeDeletion({ status: 409, body: { ok: false, deleted: [], failed: [], refused: [{ sessionId: 'root', code }] } }, ['root'])
       assert.ok(api.deletionFailure(result, copy).includes(expected))
     }
+  }
+})
+
+const scopeWarning = { status: 200, body: {
+  ok: false, deleted: ['root', 'unexpected-child'], failed: [], refused: [], warnings: [{ sessionId: 'root', code: 'scope-changed' }],
+} }
+
+test('a confirmed scope warning shows the actual count, clears the deleted root and stops the batch', async () => {
+  for (const language of ['zh', 'en']) {
+    const h = harness({ language, ids: ['root', 'other'], selected: ['root', 'other'], responses: [scopeWarning, complete('other')] })
+    h.page().batchDelete()
+    await h.api.runConfirm()
+    const { error } = h.api.dialog()
+    assert.ok(error.includes(h.copy.scopeWarning))
+    assert.ok(error.includes(h.copy.noticeDeleted.replace('{n}', '2')))
+    assert.ok(error.includes(h.copy.skippedDeletion.replace('{n}', '1')))
+    assert.ok(!error.includes(h.copy.scopeChanged))
+    assert.ok(h.states[7].includes(h.copy.scopeWarning))
+    assert.equal(h.requests.length, 1)
+    assert.deepEqual([...h.states[3]], ['other'])
+  }
+})
+
+test('unexpected, contradictory or unrelated warnings are not proof of deletion', () => {
+  const { api, copy } = harness()
+  for (const changes of [
+    { ok: true }, { deleted: ['child'] }, { warnings: {} }, { warnings: [{ sessionId: 'root', code: 'other' }] },
+    { warnings: [{ sessionId: 'unexpected-child', code: 'scope-changed' }] },
+    { refused: [{ sessionId: 'root', code: 'scope-changed' }] }, { deleted: ['root', 'root'] },
+  ]) {
+    const result = api.decodeDeletion({ status: 200, body: { ...scopeWarning.body, ...changes } }, ['root'])
+    assert.equal(result.deleted.length, 0)
+    assert.ok(api.deletionFailure(result, copy).includes(copy.unverified))
+  }
+})
+
+test('timeouts cover the request and JSON read, without blocking on catalog refresh or retrying', async () => {
+  for (const entry of ['menu', 'row', 'batch']) {
+    const ids = ['root', 'other']
+    const response = entry === 'row' ? () => ({ status: 200, json: hanging }) : hanging
+    const h = harness({ ids, selected: ids, responses: [response, complete('other')] })
+    h.sessions.refresh = hanging
+    if (entry === 'menu') h.menu()
+    else {
+      const page = h.page()
+      if (entry === 'batch') page.batchDelete()
+      else page.deleteOne(page.rows[0])
+    }
+    const operation = h.api.runConfirm()
+    await flush()
+    await h.api.runConfirm()
+    assert.equal(h.api.dialog().pending, true)
+    h.expire(60_000)
+    await operation
+    assert.equal(h.requests[0].signal.aborted, true)
+    assert.equal(h.timers.size, 0)
+    assert.equal(h.api.dialog().pending, false)
+    assert.ok(h.api.dialog().error.includes(h.copy.unverified))
+    if (entry === 'batch') assert.match(h.api.dialog().error, /remaining 1 item/)
+    if (entry !== 'menu') assert.deepEqual([...h.states[3]], ids)
+    await h.api.runConfirm()
+    assert.equal(h.requests.length, 1)
+    h.api.closeConfirm()
+    assert.equal(h.api.dialog().open, false)
   }
 })
 
@@ -264,33 +412,81 @@ test('bulk callback reports HTTP 500 instead of completing silently', async () =
   assert.equal(h.refreshed, 1)
 })
 
-test('bulk callback handles invalid JSON and network errors, and still processes later rows', async () => {
-  for (const first of [{ status: 502, raw: 'not JSON' }, new Error('network unavailable')]) {
-    const h = harness({ ids: ['root', 'other'], selected: ['root', 'other'], responses: [first, complete('other')] })
+test('an uncertain batch outcome stops later requests, preserves selection, and retains prior confirmed progress', async () => {
+  for (const uncertain of [
+    { status: 502, raw: 'not JSON' }, { status: 502, body: { ok: false, code: 'scope-changed' } },
+    new Error('network unavailable'), complete('unrelated'),
+    ...['invalid-response', 'delete-failed', 'unexpected'].map(code => ({
+      status: 500, body: { ok: false, deleted: [], failed: [{ sessionId: 'root', code }], refused: [] },
+    })),
+  ]) {
+    const ids = ['done', 'root', 'other', 'last']
+    const h = harness({ ids, selected: ids, responses: [complete('done'), uncertain, complete('other')] })
     h.page().batchDelete()
-    await assert.rejects(h.context.__confirmation.onConfirm(), /root/)
-    assert.equal(h.states[3].has('root'), true)
-    assert.equal(h.states[3].has('other'), false)
+    await assert.rejects(h.context.__confirmation.onConfirm(), /root.*Refresh.*remaining 2 item/)
+    assert.equal(h.requests.length, 2)
+    assert.deepEqual([...h.states[3]], ['root', 'other', 'last'])
     assert.equal(h.states[6], null)
-    assert.equal(h.states[7], `Permanently deleted 1 session(s). ${h.copy.reviewDeletion}`)
+    assert.match(h.states[7], /Permanently deleted 1 session.*remaining 2 item/)
     assert.equal(h.states[4], false)
+    assert.deepEqual(h.progress, [[0, 4], [1, 4], [2, 4], null])
   }
 })
 
-test('bulk callback advances once per root and does not re-submit a partially failed selection', async () => {
-  const h = harness({ ids: ['root', 'other'], selected: ['root', 'other'], responses: [
-    { status: 409, body: { ok: false, deleted: [], failed: [], refused: [{ sessionId: 'root', code: 'in-use' }] } },
+test('a partial deletion still counts confirmed descendants but does not submit later roots', async () => {
+  const ids = ['root', 'other']
+  const h = harness({ ids, selected: ids, responses: [
+    { status: 200, body: { ok: false, deleted: ['child'], failed: [{ sessionId: 'root', code: 'delete-failed' }], refused: [] } },
     complete('other'),
   ] })
   h.page().batchDelete()
   await h.api.runConfirm()
-  await h.api.runConfirm()
-  assert.equal(h.requests.length, 2)
-  assert.deepEqual(h.progress, [[0, 2], [1, 2], [2, 2], null])
-  assert.equal(h.states[3].has('root'), true)
-  assert.equal(h.states[3].has('other'), false)
-  assert.equal(h.states[6], null)
-  assert.equal(h.states[7], `Permanently deleted 1 session(s). ${h.copy.reviewDeletion}`)
+  assert.equal(h.requests.length, 1)
+  assert.deepEqual([...h.states[3]], ids)
+  assert.match(h.api.dialog().error, /Permanently deleted 1 session.*root.*Refresh.*remaining 1 item/)
+})
+
+test('preflight problems stop the batch and never claim any deletion', async () => {
+  for (const [code, key] of [
+    ['scope-changed', 'scopeChanged'], ['preflight-timeout', 'preflightTimeout'], ['deletion-busy', 'deletionBusy'],
+    ['activity-unavailable', 'activityUnavailable'], ['list-failed', 'listFailed'], ['delete-unavailable', 'deleteUnavailable'],
+  ]) {
+    const ids = ['root', 'other']
+    const problem = { sessionId: 'root', code }
+    const h = harness({ ids, selected: ids, responses: [
+      code === 'list-failed'
+        ? { status: 500, body: { ok: false, deleted: [], failed: [problem], refused: [] } }
+        : { status: 409, body: { ok: false, deleted: [], failed: [], refused: [problem] } },
+      complete('other'),
+    ] })
+    h.page().batchDelete()
+    await h.api.runConfirm()
+    const error = h.api.dialog().error
+    assert.ok(!error.includes(h.copy.scopeWarning))
+    assert.ok(error.includes(h.copy[key]))
+    assert.match(error, /remaining 1 item/)
+    assert.doesNotMatch(error, /Permanently deleted/)
+    assert.equal(h.requests.length, 1)
+    assert.deepEqual([...h.states[3]], ids)
+  }
+})
+
+test('only explicit row-local refusals can be skipped, without resubmitting a partially failed selection', async () => {
+  for (const code of ['in-use', 'not-archived', 'unknown-session']) {
+    const h = harness({ ids: ['root', 'other'], selected: ['root', 'other'], responses: [
+      { status: 409, body: { ok: false, deleted: [], failed: [], refused: [{ sessionId: 'root', code }] } },
+      complete('other'),
+    ] })
+    h.page().batchDelete()
+    await h.api.runConfirm()
+    await h.api.runConfirm()
+    assert.equal(h.requests.length, 2)
+    assert.deepEqual(h.progress, [[0, 2], [1, 2], [2, 2], null])
+    assert.equal(h.states[3].has('root'), true)
+    assert.equal(h.states[3].has('other'), false)
+    assert.equal(h.states[6], null)
+    assert.equal(h.states[7], `Permanently deleted 1 session(s). ${h.copy.reviewDeletion}`)
+  }
 })
 
 test('a second action cannot replace an open confirmation', async () => {

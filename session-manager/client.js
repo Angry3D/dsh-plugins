@@ -40,6 +40,29 @@ window.__ModuleLoader__.load({
     const ROUTE_CAPABILITIES = '/api/session-manager/capabilities'
     const ROUTE_DELETE_ONE = '/api/session-manager/delete'
     const ROUTE_DELETE_MANY = '/api/session-manager/delete-many'
+    const PROBE_TIMEOUT_MS = 5_000
+    const DELETE_TIMEOUT_MS = 60_000
+
+    // Bound both the transport and the body read. An abort only ends our wait:
+    // it does not prove that the Host stopped a deletion already in progress.
+    async function requestJson(route, init, timeout, controller = new AbortController()) {
+      const { signal } = controller
+      const timer = setTimeout(() => controller.abort(), timeout)
+      let onAbort
+      const aborted = new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
+      try {
+        const request = fetch(route, { ...init, signal }).then(async response => ({
+          status: response.status, body: await response.json(),
+        }))
+        return await Promise.race([request, aborted])
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+      }
+    }
 
     // Check each time the settings page or an archived row's menu opens. The
     // Host checks again at deletion time; a stale response grants no authority.
@@ -48,16 +71,17 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!enabled) { setAvailable(null); return }
         const controller = new AbortController()
+        let mounted = true
         async function check() {
           let supported = false
           try {
-            const response = await fetch(ROUTE_CAPABILITIES, { cache: 'no-store', signal: controller.signal })
-            supported = response.ok && (await response.json())?.delete === true
+            const response = await requestJson(ROUTE_CAPABILITIES, { cache: 'no-store' }, PROBE_TIMEOUT_MS, controller)
+            supported = response.status === 200 && response.body?.delete === true
           } catch { /* Unknown or unavailable: leave archive and restore enabled. */ }
-          if (!controller.signal.aborted) setAvailable(supported)
+          if (mounted) setAvailable(supported)
         }
         void check()
-        return () => controller.abort()
+        return () => { mounted = false; controller.abort() }
       }, [enabled])
       return available
     }
@@ -106,20 +130,26 @@ window.__ModuleLoader__.load({
         noticeUnarchived: '已取消归档 {n} 个会话。',
         noticeDeleted: '已永久删除 {n} 个会话。',
         reviewDeletion: '部分操作未完成或结果不明。请刷新列表，核对剩余会话后再重试。',
+        unverified: '无法确认删除结果，操作可能仍在进行。请刷新列表核对，不要直接重试。',
+        skippedDeletion: '已停止批量删除，剩余 {n} 项未提交。',
+        scopeChanged: '关联会话范围已变化，未执行删除。请刷新列表并重新核对。',
+        scopeWarning: 'DSH 实际删除的范围与预检不一致。请刷新列表核对。',
+        preflightTimeout: '删除前检查超时，未执行删除。',
+        deletionBusy: '另一项删除还未结束。请稍后刷新列表核对。',
         checkingDelete: '正在检查永久删除功能…',
-        deleteUnavailable: '当前无法永久删除会话，仍可归档和取消归档。',
+        deleteUnavailable: '当前无法永久删除会话，仍可归档和取消归档。请刷新页面重新检查。',
         unknownSession: '找不到该会话，请刷新列表后重试。',
         activityUnavailable: '无法确认会话是否空闲，已跳过删除。',
         listFailed: '无法读取会话列表，已跳过删除。',
         deleting: '该会话正在删除，请完成后再取消归档。',
         failedItem: '{id}：{message}',
         invalidResponse: '服务返回了无效或不完整的删除结果。',
-        notFinished: '删除已中止，该会话未被删除。',
+        notFinished: '操作已中断，请刷新列表核对结果。',
         noticePartial: '完成，但 {n} 项被跳过或失败。',
         busy: '正在处理…',
         progress: '正在处理 {done} / {total}…',
         progressBar: '删除进度',
-        confirmTitle: '永久删除会话？',
+        confirmTitle: '永久删除选中的 {n} 个会话？',
         confirmBody: '这会永久删除会话历史，无法恢复。',
         confirmChildren: 'DSH 会一并删除这些会话下的子代理会话和侧边对话，即使它们未归档。普通分支和回退分支不会随之删除。',
         confirmSkipActive: '另有 {n} 个未归档会话不会作为独立删除目标。',
@@ -129,7 +159,6 @@ window.__ModuleLoader__.load({
         close: '关闭',
         notArchived: '只有已归档的会话才能删除。',
         inUse: '该会话正在执行中，请先停止或等它结束后再删除。',
-        failed: '删除失败。',
         renderFailed: '会话管理加载失败：{message}',
         unnamed: '未命名',
       },
@@ -166,20 +195,26 @@ window.__ModuleLoader__.load({
         noticeUnarchived: 'Restored {n} session(s).',
         noticeDeleted: 'Permanently deleted {n} session(s).',
         reviewDeletion: 'Some operations failed or could not be verified. Refresh and review the remaining sessions before retrying.',
+        unverified: 'Deletion could not be verified and may still be running. Refresh and check the list before retrying.',
+        skippedDeletion: 'Batch stopped. The remaining {n} item(s) were not submitted.',
+        scopeChanged: 'The linked sessions changed. Nothing was deleted for this request. Refresh and review the list.',
+        scopeWarning: 'DSH deleted a different set of sessions than expected. Refresh and review the list.',
+        preflightTimeout: 'The pre-deletion checks timed out. Nothing was deleted for this request.',
+        deletionBusy: 'Another deletion is still running. Refresh and check the list later.',
         checkingDelete: 'Checking whether permanent deletion is available…',
-        deleteUnavailable: 'Permanent deletion is unavailable. You can still archive and restore sessions.',
+        deleteUnavailable: 'Permanent deletion is unavailable. You can still archive and restore sessions. Refresh the page to check again.',
         unknownSession: 'Session not found. Refresh the list and try again.',
         activityUnavailable: 'Could not verify that the session is idle. Deletion skipped.',
         listFailed: 'Could not load the session list. Deletion skipped.',
         deleting: 'This Session is being deleted. Wait for deletion to finish before restoring it.',
         failedItem: '{id}: {message}',
         invalidResponse: 'The server returned an invalid or incomplete deletion result.',
-        notFinished: 'Deletion stopped; this Session was not deleted.',
+        notFinished: 'Deletion was interrupted. Refresh and check the result.',
         noticePartial: 'Finished, but {n} item(s) were skipped or failed.',
         busy: 'Working…',
         progress: 'Working {done} / {total}…',
         progressBar: 'Deletion progress',
-        confirmTitle: 'Delete Sessions permanently?',
+        confirmTitle: 'Permanently delete {n} selected session(s)?',
         confirmBody: 'This permanently deletes session history and cannot be undone.',
         confirmChildren: 'DSH also deletes all nested subagent sessions and side conversations, even if unarchived. Ordinary forks and rewind branches are not deleted with their parent.',
         confirmSkipActive: '{n} unarchived session(s) will not be submitted as separate deletion targets.',
@@ -189,7 +224,6 @@ window.__ModuleLoader__.load({
         close: 'Close',
         notArchived: 'Only archived Sessions can be deleted.',
         inUse: 'This Session is still running. Stop it or wait for it to finish, then delete.',
-        failed: 'The Session could not be deleted.',
         renderFailed: 'Session manager failed: {message}',
         unnamed: 'Untitled',
       },
@@ -222,6 +256,10 @@ window.__ModuleLoader__.load({
       return template.replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole))
     }
 
+    function shortId(id) {
+      return id.length > 12 ? `…${id.slice(-8)}` : id
+    }
+
     /**
      * Post one JSON body to a Host route.
      * @param route - absolute route path.
@@ -230,12 +268,11 @@ window.__ModuleLoader__.load({
      */
     async function postJson(route, body) {
       try {
-        const response = await fetch(route, {
+        return await requestJson(route, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
-        })
-        return { status: response.status, body: await response.json() }
+        }, DELETE_TIMEOUT_MS)
       } catch {
         // A dropped connection is not proof that the server did nothing.
         return { status: 0, body: { ok: false, code: 'unverified' } }
@@ -245,28 +282,38 @@ window.__ModuleLoader__.load({
     /** Decode both routes without treating HTTP 200 alone as proof of success. */
     function decodeDeletion(outcome, requested) {
       const body = outcome?.body
-      const reject = () => ({ deleted: [], refused: [], failed: requested.map(sessionId => ({ sessionId, code: 'invalid-response' })) })
+      const reject = (code = 'invalid-response', message) => ({
+        deleted: [], refused: [], warnings: [], failed: requested.map(sessionId => ({ sessionId, code, message })),
+      })
       if (typeof body?.ok !== 'boolean') return reject()
+      if (outcome.status === 0) return reject('unverified')
+      if (![200, 409, 500].includes(outcome.status)) return reject()
       const isId = id => typeof id === 'string' && id.trim() !== ''
       // A route-level error may lack per-Session results. Never accept missing
       // arrays as evidence of a successful mutation.
-      if (outcome.status !== 200 && !body.ok && isId(body.code) && !body.failed?.length && !body.refused?.length) {
-        const failed = requested.map(sessionId => ({ sessionId, code: body.code, message: body.message }))
-        return { deleted: [], failed, refused: [] }
+      if (outcome.status !== 200 && !body.ok && isId(body.code) &&
+          [body.deleted, body.failed, body.refused, body.warnings].every(value => value === undefined || (Array.isArray(value) && !value.length))) {
+        return reject(body.code, body.message)
       }
       const validRecords = value => Array.isArray(value) && value.every(item =>
         isId(item?.sessionId) && isId(item.code) && (item.message === undefined || typeof item.message === 'string'))
-      if (!validRecords(body.failed) || !validRecords(body.refused)) return reject()
-      const { deleted, failed, refused } = body
+      const { deleted, failed, refused, warnings = [] } = body
+      if (!validRecords(failed) || !validRecords(refused) || !validRecords(warnings)) return reject()
       const problems = new Set([...failed, ...refused].map(item => item.sessionId))
-      if (body.ok !== (problems.size === 0) || problems.size !== failed.length + refused.length) return reject()
-      if (body.ok && (outcome.status !== 200 || body.code !== undefined)) return reject()
+      if (body.ok !== (problems.size === 0 && warnings.length === 0) || problems.size !== failed.length + refused.length) return reject()
+      if (outcome.status === 200 && body.code !== undefined) return reject()
+      if (outcome.status === 200 && failed.some(item => !['delete-failed', 'interrupted'].includes(item.code))) return reject()
       // Only a 200 response with explicit, non-contradictory per-id results can
       // change the selection. A partial success may include deleted descendants.
       if (!Array.isArray(deleted) || !deleted.every(isId) || deleted.some(id => problems.has(id))) return reject()
-      if (deleted.length > 0 && outcome.status !== 200) return reject()
+      if (outcome.status !== (deleted.length ? 200 : failed.length ? 500 : 409)) return reject()
+      if ([...problems].some(id => !requested.includes(id)) || (deleted.length && refused.length)) return reject()
       if (new Set(deleted).size !== deleted.length || requested.some(id => !deleted.includes(id) && !problems.has(id))) return reject()
-      return { deleted, failed, refused }
+      // Only the Host's explicit post-deletion scope warning can overlap a
+      // confirmed deleted root. A preflight refusal with the same code cannot.
+      if (warnings.length && (problems.size || warnings.length !== 1 || warnings[0].code !== 'scope-changed' ||
+          !requested.includes(warnings[0].sessionId) || !deleted.includes(warnings[0].sessionId))) return reject()
+      return { deleted, failed, refused, warnings }
     }
 
     function deletionNotice(result, copy) {
@@ -274,19 +321,26 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    // Match the Host: only definite, row-local refusals are safe to skip.
+    const CONTINUE_AFTER = new Set(['not-archived', 'in-use', 'unknown-session'])
+
     /** Include actual progress and the id/reason of every unsuccessful Session. */
     function deletionFailure(result, copy) {
       const reasons = new Map([
         ['in-use', copy.inUse], ['not-archived', copy.notArchived], ['interrupted', copy.notFinished],
         ['delete-unavailable', copy.deleteUnavailable], ['unknown-session', copy.unknownSession],
         ['activity-unavailable', copy.activityUnavailable], ['list-failed', copy.listFailed],
-        ['invalid-response', copy.invalidResponse], ['unverified', copy.reviewDeletion],
+        ['scope-changed', copy.scopeChanged], ['preflight-timeout', copy.preflightTimeout], ['deletion-busy', copy.deletionBusy],
+        ['invalid-response', `${copy.invalidResponse} ${copy.unverified}`], ['unverified', copy.unverified],
       ])
       const details = [...result.refused, ...result.failed].map(entry => {
         const detail = typeof entry.message === 'string' ? entry.message : ''
-        const message = entry.code === 'list-failed' && detail ? `${copy.listFailed} ${detail}` : reasons.get(entry.code) ?? (detail || copy.failed)
-        return fill(copy.failedItem, { id: entry.sessionId, message })
+        const message = reasons.get(entry.code) ?? copy.unverified
+        const showDetail = detail && (entry.code === 'list-failed' || entry.code === 'delete-failed')
+        return fill(copy.failedItem, { id: entry.sessionId, message: showDetail ? `${message} ${detail}` : message })
       })
+      for (const warning of result.warnings) details.push(fill(copy.failedItem, { id: warning.sessionId, message: copy.scopeWarning }))
+      if (result.skipped) details.push(fill(copy.skippedDeletion, { n: result.skipped }))
       if (details.length === 0) return null
       return [deletionNotice(result, copy), ...details].filter(Boolean).join(' ')
     }
@@ -533,19 +587,30 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!open) return undefined
-        const onPointerDown = event => {
+        const onOutsideInteraction = event => {
+          if (event.target === window) { setOpen(false); return }
           if (menuRef.current !== null && menuRef.current.contains(event.target)) return
           if (buttonRef.current !== null && buttonRef.current.contains(event.target)) return
           setOpen(false)
         }
-        window.addEventListener('mousedown', onPointerDown, true)
-        return () => { window.removeEventListener('mousedown', onPointerDown, true) }
+        const close = () => setOpen(false)
+        window.addEventListener('mousedown', onOutsideInteraction, true)
+        window.addEventListener('resize', close)
+        window.addEventListener('scroll', onOutsideInteraction, true)
+        return () => {
+          window.removeEventListener('mousedown', onOutsideInteraction, true)
+          window.removeEventListener('resize', close)
+          window.removeEventListener('scroll', onOutsideInteraction, true)
+        }
       }, [open])
 
       // Focus lands in the popup so the keyboard can drive it immediately.
       React.useEffect(() => {
-        if (open && menuRef.current !== null) menuRef.current.focus()
+        if (open && menuRef.current !== null) menuRef.current.focus({ preventScroll: true })
       }, [open])
+      React.useEffect(() => {
+        if (open) menuRef.current?.children[activeIndex]?.scrollIntoView({ block: 'nearest' })
+      }, [open, activeIndex])
 
       const commit = index => {
         const option = options[index]
@@ -619,12 +684,7 @@ window.__ModuleLoader__.load({
           'aria-label': props.label,
           'aria-activedescendant': `${listId}-${activeIndex}`,
           onKeyDown: onMenuKeyDown,
-          style: {
-            left: `${Math.round(anchor.left)}px`,
-            top: `${Math.round(anchor.bottom + 4)}px`,
-            minWidth: `${Math.round(anchor.width)}px`,
-            outline: 'none',
-          },
+          style: filterMenuPosition(anchor, window.innerWidth, window.innerHeight),
         }, options.map((option, index) => h('li', {
           key: option.value,
           id: `${listId}-${index}`,
@@ -635,6 +695,23 @@ window.__ModuleLoader__.load({
           onMouseEnter: () => { setActiveIndex(index) },
           onClick: () => { commit(index) },
         }, option.label))))
+    }
+
+    // A fixed popup must fit the viewport even when the filter has wrapped
+    // into the last row of a short Settings column.
+    function filterMenuPosition(anchor, width, height) {
+      const below = height - anchor.bottom - 12
+      const above = anchor.top - 12
+      const flip = below < 180 && above > below
+      const menuWidth = Math.min(anchor.width, width - 16)
+      return {
+        left: Math.max(8, Math.min(anchor.left, width - menuWidth - 8)),
+        ...(flip ? { bottom: height - anchor.top + 4 } : { top: anchor.bottom + 4 }),
+        width: menuWidth,
+        maxHeight: Math.max(32, Math.min(280, flip ? above : below)),
+        boxSizing: 'border-box',
+        outline: 'none',
+      }
     }
 
     // ---------------------------------------------------------------------
@@ -810,11 +887,12 @@ window.__ModuleLoader__.load({
         'aria-labelledby': 'dsh-asp-confirm-title',
         'aria-describedby': 'dsh-asp-confirm-body dsh-asp-confirm-children',
         style: {
-          width: 'min(460px, calc(100vw - 48px))',
-          maxHeight: 'calc(100vh - 96px)',
+          width: 'min(460px, calc(100vw - 24px))',
+          maxHeight: 'calc(100dvh - 24px)',
           overflow: 'auto',
+          overflowWrap: 'anywhere',
           boxSizing: 'border-box',
-          padding: '20px',
+          padding: 'clamp(10px, 4vmin, 20px)',
           borderRadius: '12px',
           background: 'var(--dsw-alias-bg-overlay)',
           color: 'var(--dsw-alias-label-primary)',
@@ -868,7 +946,7 @@ window.__ModuleLoader__.load({
           role: 'status',
           style: { margin: '6px 0 0', fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
         }, fill(copy.progress, { done: state.progress.done, total: state.progress.total }))),
-      h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px' } },
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' } },
         h('button', {
           type: 'button',
           ref: cancelRef,
@@ -920,11 +998,12 @@ window.__ModuleLoader__.load({
           setMenuOpen(false)
           openConfirm({
             title: copy.confirmOne,
-            lines: [displayTitle === '' ? copy.unnamed : displayTitle],
+            // The menu has no catalog to check for duplicate titles.
+            lines: [`${displayTitle?.trim() || copy.unnamed} · ${shortId(sessionId)}`],
             onConfirm: async () => {
               const outcome = await postJson(ROUTE_DELETE_ONE, { sessionId })
               const result = decodeDeletion(outcome, [sessionId])
-              await props.refresh?.()
+              void props.refresh?.()
               const failure = deletionFailure(result, copy)
               if (failure !== null) throw new Error(failure)
             },
@@ -989,12 +1068,13 @@ window.__ModuleLoader__.load({
         role: 'cell',
         style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '3px' },
       },
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px', minWidth: 0 } },
         h('span', { className: 'asp-tag', 'data-on': archived ? '1' : '0' },
           archived ? copy.statusArchived : copy.statusActive),
         h('span', {
           title: `${row.title} · ${row.id}`,
           style: {
+            flex: '1 1 8ch',
             minWidth: 0,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -1088,8 +1168,8 @@ window.__ModuleLoader__.load({
      *
      * The shell hands this section a scrollable content column, so an
      * unconstrained page would scroll the batch bar out of reach. We instead
-     * measure that column, size the section to it, and let only the row list
-     * scroll — the title, filters, batch bar, and column header stay put.
+     * size the section to that column. Only the row list scrolls unless the
+     * controls need more space, in which case the entire section can scroll.
      *
      * @param props - the sessions and workspaces services plus the locale translate seat.
      */
@@ -1242,10 +1322,32 @@ window.__ModuleLoader__.load({
         const failure = deletionFailure(result, copy)
         if (failure !== null) {
           setNotice(null)
-          setError([notice, copy.reviewDeletion].filter(Boolean).join(' '))
+          const summary = result.warnings.length ? copy.scopeWarning : copy.reviewDeletion
+          const skipped = result.skipped ? fill(copy.skippedDeletion, { n: result.skipped }) : null
+          setError([notice, summary, skipped].filter(Boolean).join(' '))
           throw new Error(failure)
         }
         setNotice(notice)
+      }
+
+      // Check the whole catalog, not just the filtered selection. If two IDs
+      // also share their shortened form, use their full identities instead.
+      function confirmationLines(targets) {
+        const titles = new Map()
+        const suffixes = new Map()
+        for (const id of listState.ids) {
+          const summary = listState.byId[id]
+          if (!summary) continue
+          const title = summary.title || summary.displayTitle || copy.unnamed
+          titles.set(title, (titles.get(title) ?? 0) + 1)
+          const suffix = shortId(id)
+          suffixes.set(suffix, (suffixes.get(suffix) ?? 0) + 1)
+        }
+        return targets.map(({ id, title }) => {
+          if (listState.byId[id]?.title?.trim() && title !== copy.unnamed && titles.get(title) === 1) return title
+          const suffix = shortId(id)
+          return `${title.trim() || copy.unnamed} · ${suffixes.get(suffix) > 1 ? id : suffix}`
+        })
       }
 
       /**
@@ -1258,7 +1360,7 @@ window.__ModuleLoader__.load({
         setNotice(null)
         openConfirm({
           title: copy.confirmOne,
-          lines: [row.title],
+          lines: confirmationLines([row]),
           onConfirm: async () => {
             const outcome = await postJson(ROUTE_DELETE_ONE, { sessionId: row.id })
             const result = decodeDeletion(outcome, [row.id])
@@ -1269,7 +1371,7 @@ window.__ModuleLoader__.load({
                 return next
               })
             }
-            await refresh()
+            void refresh()
             showDeletionResult(result)
           },
         })
@@ -1322,8 +1424,7 @@ window.__ModuleLoader__.load({
        * exactly. A batch of ten only ever advanced it once per ten Sessions —
        * and a selection smaller than a batch advanced it exactly once, after
        * the last removal was already finished. Every reading is followed by a
-       * frame, so it is painted before the next request starts, and the
-       * finished reading stays on screen while the catalog reloads.
+       * frame, so it is painted before the next request starts.
        */
       function batchDelete() {
         const targets = selectedArchived
@@ -1331,8 +1432,8 @@ window.__ModuleLoader__.load({
         setError(null)
         setNotice(null)
         openConfirm({
-          title: copy.confirmTitle,
-          lines: rows.filter(row => targets.includes(row.id)).map(row => row.title),
+          title: fill(copy.confirmTitle, { n: targets.length }),
+          lines: confirmationLines(rows.filter(row => row.archived && selected.has(row.id))),
           note: selectedActive.length > 0
             ? fill(copy.confirmSkipActive, { n: selectedActive.length })
             : null,
@@ -1340,6 +1441,8 @@ window.__ModuleLoader__.load({
             const deleted = []
             const refused = []
             const failed = []
+            const warnings = []
+            let skipped = 0
             setBusy(true)
             reportProgress({ done: 0, total: targets.length })
             await nextPaint()
@@ -1351,6 +1454,7 @@ window.__ModuleLoader__.load({
                 deleted.push(...result.deleted)
                 refused.push(...result.refused)
                 failed.push(...result.failed)
+                warnings.push(...result.warnings)
                 // Failed rows remain selected; remove only confirmed ids.
                 if (result.deleted.length > 0) {
                   setSelected(previous => {
@@ -1361,16 +1465,20 @@ window.__ModuleLoader__.load({
                 }
                 reportProgress({ done: index + 1, total: targets.length })
                 await nextPaint()
+                if (result.warnings.length || result.failed.length || result.refused.some(item => !CONTINUE_AFTER.has(item.code))) {
+                  skipped = targets.length - index - 1
+                  break
+                }
               }
-              // The finished reading stays up while the catalog reloads.
-              await refresh()
+              // The catalog may also be offline. Never lock the dialog on it.
+              void refresh()
             } finally {
               setBusy(false)
               setProgress(null)
               setConfirmProgress(null)
             }
 
-            showDeletionResult({ deleted: [...new Set(deleted)], failed, refused })
+            showDeletionResult({ deleted: [...new Set(deleted)], failed, refused, warnings, skipped })
           },
         })
       }
@@ -1388,7 +1496,8 @@ window.__ModuleLoader__.load({
       // Never leave a tooltip stranded by this page going away.
       React.useEffect(() => hideTip, [])
 
-      // Size the page to the shell's scroll column so only the list scrolls.
+      // Normally only the list scrolls. If the filters and toolbar wrap, the
+      // section can scroll too, preserving a usable minimum list height.
       // ResizeObserver watches the host, never the section, so resizing the
       // section cannot feed back into the measurement.
       React.useLayoutEffect(() => {
@@ -1408,7 +1517,7 @@ window.__ModuleLoader__.load({
           }
           const style = window.getComputedStyle(scroller)
           const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
-          const next = Math.max(240, Math.floor(scroller.clientHeight - padding))
+          const next = Math.max(0, Math.floor(scroller.clientHeight - padding)) || null
           setBoxHeight(previous => (previous === next ? previous : next))
         }
         measure()
@@ -1443,8 +1552,10 @@ window.__ModuleLoader__.load({
           flexDirection: 'column',
           gap: '12px',
           height: boxHeight === null ? '100%' : `${boxHeight}px`,
+          minWidth: 0,
           minHeight: 0,
-          overflow: 'hidden',
+          overflow: 'auto',
+          overflowWrap: 'anywhere',
           boxSizing: 'border-box',
         },
       },
@@ -1462,7 +1573,7 @@ window.__ModuleLoader__.load({
           style: {
             flex: 'none',
             display: 'grid',
-            gridTemplateColumns: 'minmax(180px, 1fr) minmax(150px, 0.7fr) 150px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
             gap: '10px',
           },
         },
@@ -1492,36 +1603,27 @@ window.__ModuleLoader__.load({
             onChange: setStateFilter,
           }))),
 
-        // Batch bar. Pinned above the list, so a selection made far down the
-        // list still has its actions in reach. It keeps its full height and
-        // frame whether or not anything is selected, so the table below never
-        // jumps; only the buttons appear and disappear. Each button carries the
-        // number of rows it will actually touch, since a mixed selection is
-        // skipped rather than widened.
+        // The count can grow into spare space or wrap above the action buttons.
         h('div', {
           style: {
             flex: 'none',
             display: 'flex',
-            flexWrap: 'nowrap',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: '8px',
-            height: '40px',
+            minHeight: '40px',
             boxSizing: 'border-box',
-            padding: '0 10px',
+            padding: '6px 10px',
             borderRadius: '8px',
             border: '1px solid var(--dsw-alias-border-l1)',
             background: 'var(--dsw-alias-bg-layer-1)',
             fontSize: '13px',
-            overflow: 'hidden',
           },
         },
         h('span', {
           style: {
-            flex: '0 1 auto',
+            flex: '1 1 auto',
             minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
             color: selectedVisible.length === 0
               ? 'var(--dsw-alias-label-secondary)'
               : 'var(--dsw-alias-label-primary)',
@@ -1529,7 +1631,6 @@ window.__ModuleLoader__.load({
         }, selectedVisible.length === 0
           ? fill(copy.totalCount, { n: visibleIds.length })
           : `${fill(copy.selectedCount, { n: selectedVisible.length })} · ${fill(copy.totalCount, { n: visibleIds.length })}`),
-        h('div', { style: { flex: 1 } }),
         busyLabel !== null && h('span', {
           role: 'status',
           style: { flex: 'none', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
@@ -1572,13 +1673,14 @@ window.__ModuleLoader__.load({
           },
         }, error),
 
-        // Table: a fixed header over the only scrolling region.
+        // Never collapse the list to zero when controls consume the viewport.
         h('div', {
           role: 'table',
           'aria-label': copy.title,
           style: {
             flex: '1 1 auto',
-            minHeight: 0,
+            minHeight: '10rem',
+            minWidth: '12rem',
             display: 'flex',
             flexDirection: 'column',
             border: '1px solid var(--dsw-alias-border-l1)',
@@ -1616,7 +1718,8 @@ window.__ModuleLoader__.load({
         h('div', {
           role: 'rowgroup',
           onScroll: hideTip,
-          style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' },
+          tabIndex: 0,
+          style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' },
         },
         listState.phase === 'pending'
           ? h('div', {

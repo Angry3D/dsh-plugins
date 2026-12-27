@@ -45,6 +45,7 @@ function fixture({ stored = [root], live = [], archived = ['root'] } = {}) {
   })
   return {
     calls, checks, ctx, registry, request,
+    stopping: sessionIds => events.get('workspace/session-stop')({ sessionIds }),
     single: (sessionId = 'root', signal) => post('delete', { sessionId }, signal),
     batch: sessionIds => post('delete-many', { sessionIds }),
     preStep: (session, next = async () => ({ kind: 'enter' })) => events.get('agent/pre-step')({ agent: { session } }, next),
@@ -145,23 +146,84 @@ test('recheck archive status after an earlier restore and again after activity p
   }
 })
 
-test('block concurrent deletes, restores and new model steps only during the operation', async () => {
+test('a step already preparing or starting during preflight wins without being interrupted', async () => {
+  for (const timing of ['before', 'during', 'last-snapshot']) {
+    const h = fixture({ stored: [root, child, side] })
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers(), resume = Promise.withResolvers()
+    let reads = 0
+    h.ctx.sessionPersistence.list = async () => {
+      if (++reads === (timing === 'last-snapshot' ? 2 : 1)) {
+        entered.resolve()
+        await finish.promise
+      }
+      return [root, child, side]
+    }
+    const step = timing === 'before' ? h.preStep(side, () => resume.promise) : null
+    const pending = h.single()
+    await entered.promise
+    resume.resolve({ kind: 'enter' })
+    assert.equal((await (step ?? h.preStep(side))).kind, 'enter')
+    finish.resolve()
+    assert.equal((await pending).body.refused[0].code, 'in-use')
+    assert.deepEqual(h.calls, [])
+  }
+})
+
+test('scope changes fail closed, including a live-only dependent not seen during the first list', async () => {
+  for (const change of ['add', 'remove', 'swap']) {
+    const live = change === 'add' ? [] : [child]
+    const h = fixture({ live })
+    h.ctx.waterfall = async () => {
+      live.length = 0
+      if (change !== 'remove') live.push(session('new', 'root', 'side'))
+      return []
+    }
+    assert.equal((await h.single()).body.refused[0].code, 'scope-changed')
+    assert.deepEqual(h.calls, [])
+  }
+})
+
+test('only a committed deletion blocks new steps, even after the requester disconnects', async () => {
   const h = fixture({ stored: [root, child], archived: ['root', 'child'] })
-  const entered = Promise.withResolvers(), finish = Promise.withResolvers(), resume = Promise.withResolvers()
-  const step = h.preStep(root, () => resume.promise)
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers()
+  const controller = new AbortController()
   h.registry.deleteSession = async () => { entered.resolve(); return finish.promise }
-  const pending = h.single()
+  const pending = h.single('root', controller.signal)
   await entered.promise
-  resume.resolve({ kind: 'enter' })
-  assert.equal((await step).kind, 'reject')
+  controller.abort()
   await assert.rejects(h.registry.unarchiveSession('root'), /deletion-in-progress/)
-  assert.equal((await h.single('child')).body.refused[0].code, 'in-use')
+  assert.equal((await h.single('child')).body.refused[0].code, 'deletion-busy')
   for (const target of [root, child, side]) assert.equal((await h.preStep(target)).kind, 'reject')
   for (const target of [fork, rewind]) assert.equal((await h.preStep(target)).kind, 'enter')
   finish.reject(Error('failed'))
   assert.equal((await pending).body.failed[0].code, 'delete-failed')
   await h.registry.unarchiveSession('root')
   assert.equal((await h.preStep(root)).kind, 'enter')
+})
+
+test('a hung preflight releases its guard on deadline, disconnect or unload; late results cannot delete', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const stage of ['list', 'barrier', 'activity']) {
+    for (const reason of ['timeout', 'cancel', 'unload']) {
+      const h = fixture(), controller = new AbortController()
+      const waiting = Promise.withResolvers(), release = Promise.withResolvers()
+      const hang = async () => { waiting.resolve(); await release.promise; return stage === 'list' ? [root] : [] }
+      if (stage === 'list') h.ctx.sessionPersistence.list = hang
+      if (stage === 'activity') h.ctx.waterfall = hang
+      if (stage === 'barrier') h.registry.unarchiveSession = hang
+      const pending = h.single('root', controller.signal)
+      await waiting.promise
+      if (reason === 'timeout') t.mock.timers.tick(10_001)
+      if (reason === 'cancel') controller.abort()
+      if (reason === 'unload') h.unload()
+      assert.equal((await pending).body.refused[0].code, reason === 'timeout' ? 'preflight-timeout' : 'interrupted')
+      assert.equal((await h.preStep(root)).kind, 'enter')
+      if (stage !== 'barrier') await h.registry.unarchiveSession('root')
+      release.resolve()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(h.calls, [])
+    }
+  }
 })
 
 test('cancellation, unload and capability changes during preflight prevent handoff', async () => {
@@ -179,7 +241,7 @@ test('cancellation, unload and capability changes during preflight prevent hando
 })
 
 test('validate official return value before claiming success', async () => {
-  for (const answer of [undefined, [], ['child'], ['root', null], ['root', 'other'], ['root', 'root']]) {
+  for (const answer of [undefined, [], ['child'], ['root', null], ['root', 'root']]) {
     const h = fixture()
     h.registry.deleteSession = async () => answer
     const { body } = await h.single()
@@ -190,9 +252,12 @@ test('validate official return value before claiming success', async () => {
 
 test('partial error reports only confirmed removals; no disk or cache repair', async () => {
   const h = fixture({ stored: [root, child, side] })
-  h.registry.deleteSession = async () => { throw Object.assign(Error(), {
-    name: 'WorkspaceSessionDeleteFailedError', sessionId: 'root', remainingSessionIds: ['root', 'child'],
-  }) }
+  h.registry.deleteSession = async () => {
+    h.stopping(['root', 'child', 'side'])
+    throw Object.assign(Error(), {
+      name: 'WorkspaceSessionDeleteFailedError', sessionId: 'root', remainingSessionIds: ['root', 'child'],
+    })
+  }
   const { status, body } = await h.single()
   assert.equal(status, 200)
   assert.equal(body.ok, false)
@@ -203,17 +268,34 @@ test('partial error reports only confirmed removals; no disk or cache repair', a
 test('unrelated or malformed partial results never count as confirmed deletions', async () => {
   for (const [sessionId, remainingSessionIds] of [['other', ['root']], ['root', null], ['root', []], ['root', ['root', 'other']]]) {
     const h = fixture({ stored: [root, child] })
-    h.registry.deleteSession = async () => { throw Object.assign(Error(), {
-      name: 'WorkspaceSessionDeleteFailedError', sessionId, remainingSessionIds,
-    }) }
+    h.registry.deleteSession = async () => {
+      h.stopping(['root', 'child'])
+      throw Object.assign(Error(), { name: 'WorkspaceSessionDeleteFailedError', sessionId, remainingSessionIds })
+    }
     const { body } = await h.single()
     assert.equal(body.ok, false)
     assert.deepEqual(body.deleted, [])
   }
 })
 
-test('batch de-duplicates and continues after rejections and failures', async () => {
-  const ids = ['root', 'busy', 'missing', 'failed', 'ok']
+test('preflight timeouts and scope changes stop the rest of a multi-root request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const reason of ['preflight-timeout', 'scope-changed']) {
+    const stored = [root, fork]
+    const h = fixture({ stored, archived: ['root', 'fork'] })
+    h.ctx.waterfall = async () => {
+      if (reason === 'preflight-timeout') t.mock.timers.tick(10_001)
+      else stored.push(child)
+      return []
+    }
+    const { body } = await h.batch(['root', 'fork'])
+    assert.deepEqual(body.refused.map(row => row.code), [reason, 'interrupted'])
+    assert.deepEqual(h.calls, [])
+  }
+})
+
+test('batch de-duplicates, continues after refusals and stops on uncertain results', async () => {
+  const ids = ['root', 'busy', 'missing', 'ok', 'failed', 'skipped']
   const h = fixture({ stored: ids.map(id => session(id)), archived: ids.slice(1) })
   h.ctx.waterfall = async (_, { sessionId }) => sessionId === 'busy' ? [{ kind: 'turn' }] : []
   h.registry.deleteSession = async id => {
@@ -224,8 +306,8 @@ test('batch de-duplicates and continues after rejections and failures', async ()
   }
   const { body } = await h.batch([...ids, 'ok'])
   assert.equal(body.ok, false)
-  assert.deepEqual(h.calls, ['missing', 'failed', 'ok'])
+  assert.deepEqual(h.calls, ['missing', 'ok', 'failed'])
   assert.deepEqual(body.deleted, ['ok'])
-  assert.deepEqual(body.refused.map(item => item.code), ['not-archived', 'in-use', 'unknown-session'])
+  assert.deepEqual(body.refused.map(item => item.code), ['not-archived', 'in-use', 'unknown-session', 'interrupted'])
   assert.deepEqual(body.failed, [{ sessionId: 'failed', code: 'delete-failed' }])
 })

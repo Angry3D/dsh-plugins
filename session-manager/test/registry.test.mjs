@@ -11,7 +11,7 @@ const options = { skip: !install && 'Run with the DSH Electron runtime', timeout
 const tree = ['root', 'worker', 'side']
 const others = ['fork', 'rewind']
 
-async function fixture(t, { active, fail, supported = true } = {}) {
+async function fixture(t, { active, fail, supported = true, addDuring } = {}) {
   const require = createRequire(join(install, 'package.json'))
   const { Context } = require('@deepseek-ai/cordis')
   const { WorkspaceRegistry } = require('@deepseek-ai/dsh-workspace')
@@ -29,7 +29,11 @@ async function fixture(t, { active, fail, supported = true } = {}) {
   const reserved = [], released = [], stopped = [], announced = []
   const sessionPersistence = {
     capabilities: () => ({ delete: supported }),
-    async list({ signal } = {}) { signal?.throwIfAborted(); return [...records.values()] },
+    async list({ signal } = {}) {
+      signal?.throwIfAborted()
+      if (addDuring === 'handoff' && checked.includes('root') && !signal) addLate()
+      return [...records.values()]
+    },
     stat: async id => records.get(id),
     async reserveDeletion(id) {
       reserved.push(id)
@@ -66,7 +70,13 @@ async function fixture(t, { active, fail, supported = true } = {}) {
     ctx.provide(key)
     ctx.set(key, value)
   }
-  ctx.on('workspace/session-activity', async ({ sessionId }, next) => sessionId === active ? [{ kind: 'turn' }] : next())
+  const checked = []
+  const addLate = () => records.set('late', { header: { id: 'late', origin: 'side', parentSession: 'root' } })
+  ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+    checked.push(sessionId)
+    if (sessionId === 'root' && addDuring === 'activity') addLate()
+    return sessionId === active ? [{ kind: 'turn' }] : next()
+  })
   ctx.on('workspace/session-stop', ({ sessionIds }) => { stopped.push(...sessionIds) })
   ctx.on('workspace/session-deleted', ({ sessionIds }) => { announced.push(...sessionIds) })
   await ctx.plugin(WorkspaceRegistry)
@@ -120,6 +130,33 @@ test('a real registry partial failure reports only confirmed deletions and keeps
   assert.deepEqual(result.stored, ['root', 'worker', ...others])
   assert.deepEqual(result.members, result.stored)
   assert.deepEqual(result.state.archivedSessionIds, ['root'])
+})
+
+test('a new side conversation during activity checks prevents all stop and deletion calls', options, async t => {
+  const result = await fixture(t, { addDuring: 'activity', active: 'late' })
+  assert.equal(result.status, 409)
+  assert.deepEqual(result.body.refused, [{ sessionId: 'root', code: 'scope-changed' }])
+  assert.deepEqual(result.stopped, [])
+  assert.deepEqual(result.reserved, [])
+  assert.deepEqual(result.stored, [...tree, ...others, 'late'])
+})
+
+test('a change inside DSH after handoff reports actual confirmed deletions with a warning', options, async t => {
+  const result = await fixture(t, { addDuring: 'handoff' })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, false)
+  assert.deepEqual(result.body.warnings, [{ sessionId: 'root', code: 'scope-changed' }])
+  assert.deepEqual(result.body.deleted, result.announced)
+  assert.ok(result.body.deleted.includes('late'))
+  assert.deepEqual(result.stored, others)
+})
+
+test('partial failure after scope drift counts the members DSH actually removed', options, async t => {
+  const result = await fixture(t, { addDuring: 'handoff', fail: 'worker' })
+  assert.equal(result.body.ok, false)
+  assert.deepEqual(result.body.deleted, result.announced)
+  assert.deepEqual(result.body.deleted, ['late', 'side'])
+  assert.deepEqual(result.body.failed, [{ sessionId: 'root', code: 'delete-failed' }])
 })
 
 test('a backend without delete support disables deletion without affecting stored sessions', options, async t => {
