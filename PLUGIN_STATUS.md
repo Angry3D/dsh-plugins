@@ -11,7 +11,7 @@
 | `trellis-workflow-state` | `@local/dsh-trellis-workflow-state` | 0.2.0 | 是 | 仅 GitHub | 否 | 否 | 常开 | 中：上下文、任务派发 |
 | `mastergo-mcp` | `@local/mastergo-mcp` | 0.1.3 | 是 | 仅 GitHub | 否 | 否 | 按需 | 中：凭据、网络、全局开关 |
 
-**最近一次渠道核查（2026-12-27）：** [npm](https://www.npmjs.com/package/@relaxcoder/dsh-request-meter) 的 `latest` 是 0.3.3；[社区市场索引](https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json) 的 request-meter 是 0.3.2；[另一市场索引](https://cdn.dsh.so/market/top-rank.json) 未查到本仓库条目。这是带日期的记录，不是实时状态。发版前后重新查询，确认可下载的包和市场记录后分别更新。
+**最近一次渠道核查（2026-12-27）：** request-meter 的 [npm `latest`](https://www.npmjs.com/package/@relaxcoder/dsh-request-meter) 已是 [0.3.4](https://www.npmjs.com/package/@relaxcoder/dsh-request-meter/v/0.3.4)。从 npm 下载的正式包与发布前预检包的 SHA-512 一致，包内 18 个文件与仓库源码一致。[社区市场索引](https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json) 仍列 0.3.2；[另一市场索引](https://cdn.dsh.so/market/top-rank.json) 未查到本仓库条目。这是带日期的记录，不是实时状态。发版前后重新查询，确认可下载的包和市场记录后分别更新。
 
 ## 维护与验证
 
