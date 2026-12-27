@@ -120,15 +120,15 @@ function makeSource(initial = []) {
     for (const listener of [...listeners]) listener()
   }
   return {
-    // Counting reads is how the tests ask "did this cheap event cause a refold?":
-    // every notification reads once, and a refold reads once more.
     getSnapshot() { reads += 1; return snapshot },
     reads: () => reads,
+    listenerCount: () => listeners.size,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
     append(entry) { publish([...snapshot.entries, entry], { kind: 'append', entries: [entry] }) },
+    appendBatch(entries) { publish([...snapshot.entries, ...entries], { kind: 'append', entries }) },
     settle(entry, attemptId = 'a1') {
       const kept = snapshot.entries.filter(candidate => (
         candidate.type !== 'transient' || candidate.event.data.attemptId !== attemptId
@@ -620,8 +620,8 @@ assert.deepEqual(cellClasses(render(headView)), [
 ])
 
 // ---- output speed ---------------------------------------------------------
-// The rate is computed from the same two figures the row shows, so a reader can
-// redo the division: 208 tokens over (3.4s - 0.8s) = 80 tps. It is never
+// The rate uses the unrounded durations: 208 tokens over (3.4s - 0.8s) = 80 tps.
+// A short window can even have two identical displayed endpoints. It is never
 // dropped silently: an unmeasurable request keeps the slot and says so with a
 // dash, and only a quotient too large to be a generation speed loses the number.
 const speedRow = (firstMs, totalMs, tokens) => ({ firstMs, totalMs, tokens, at: Date.now() })
@@ -803,6 +803,140 @@ function openSession(source, id) {
   return { reading, view: () => view, stop }
 }
 
+// Exercise the full signal path, not just the division helper. Premature rounding
+// halved the first rate, erased the second and bypassed the TPS cap on the third.
+{
+  const cases = [
+    [849, 951, 10, '98'],
+    [851, 949, 10, '102'],
+    [849, 851, 30, '—'],
+  ]
+  for (const [first, total, tokens, expected] of cases) {
+    const start = Date.now() - 60000
+    const source = makeSource()
+    const session = openSession(source, `precision-${first}-${total}`)
+    try {
+      const [begin, message] = requestEvents(1, 1, start, total, first, tokens)
+      source.append(begin)
+      source.append(entry('assistant/live-chunk', start + first, {
+        turn: 1, step: 1, attemptId: 'a1', chunk: { type: 'text-delta', text: 'x', index: 0 },
+      }, 'transient'))
+      assert.equal(session.view().firstMs, first)
+      source.settle(message)
+      assert.equal(session.view().totalMs, total)
+      assert.equal(rowCells(render(session.view()))[0][3], expected)
+      source.replace([begin, message])
+      assert.equal(rowCells(render(session.view()))[0][3], expected)
+    } finally { session.stop() }
+  }
+}
+
+// The label can round up to the next threshold; the colour must not.
+for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [20000, RED]]) {
+  const entries = requestEvents(1, 1, Date.now() - 60000, first + 1000, first, 100)
+  const source = makeSource(entries)
+  const session = openSession(source, `band-${first}`)
+  try {
+    assert.equal(session.view().stats.medianMs, first)
+    assert.equal(dotOf(render(session.view())), colour)
+    const row = collect(panelOf(render(session.view())), node => node.props?.className === 'request-meter__row')[0]
+    assert.equal(collect(row, node => node.props?.style?.color)[0].props.style.color, colour)
+    source.replace([])
+    source.appendBatch(entries)
+    assert.equal(session.view().phase, 'done')
+    assert.equal(dotOf(render(session.view())), colour)
+  } finally { session.stop() }
+}
+
+// A source can coalesce notifications. The last append may only be the end of
+// a request whose start arrived in a skipped revision.
+{
+  const entries = requestEvents(1, 1, Date.now() - 60000, 1234, 432, 20)
+  let notify, snapshot = { revision: 0, entries: [] }
+  const session = openSession({
+    getSnapshot: () => snapshot,
+    subscribe(fn) { notify = fn; return () => {} },
+  }, 'revision-gap')
+  try {
+    snapshot = { entries, revision: 2, change: { kind: 'append', entries: entries.slice(1) } }
+    notify()
+    assert.equal(session.view().history[0].firstMs, 432)
+    assert.equal(session.view().history[0].totalMs, 1234)
+    notify()
+    assert.equal(session.view().history.length, 1)
+  } finally { session.stop() }
+}
+
+// Source ownership follows the binding, not a fixed number of recently used IDs.
+{
+  const bindings = new Map()
+  registered.factory(fakeRequire).apply({ ...ctx, sessions: { binding: id => bindings.get(id) } })
+  const get = id => registration.options.inject(id).hooks.reading
+  const original = makeSource()
+  bindings.set('open', { eventSource: original })
+  const reader = get('open')
+  const stop = reader.subscribe(() => {})
+  for (let index = 0; index < 40; index++) {
+    bindings.set(index, { eventSource: makeSource() })
+    get(index)
+  }
+  assert.equal(get('open'), reader, 'other sessions cannot evict a still-live binding')
+  const stopOther = get('open').subscribe(() => {})
+  assert.equal(original.listenerCount(), 1)
+  stopOther()
+  assert.equal(original.listenerCount(), 1)
+  stop()
+  assert.equal(original.listenerCount(), 0, 'last reader releases the event feed')
+  original.appendBatch(requestEvents(1, 1, Date.now() - 60000, 2000, 345, 100))
+  const resume = reader.subscribe(() => {})
+  assert.equal(reader.getSnapshot().history[0].firstMs, 345, 'resume re-reads the Host window')
+  resume()
+  bindings.set('open', { eventSource: makeSource() })
+  const next = get('open')
+  assert.notEqual(next, reader, 'reopening the same id binds a new generation')
+  const release = next.subscribe(() => {})
+  assert.equal(next.getSnapshot().history.length, 0)
+  release()
+}
+
+// Host snapshots materialize the whole window on first access to `entries`.
+// Appending a delta must leave that getter alone, not just call getSnapshot once.
+{
+  const base = Date.now() - 6000000
+  const entries = Array.from({ length: 2000 }, (_, i) => requestEvents(i, 1, base + i * 2000, 1500, 800, 50)).flat()
+  const source = makeSource(entries)
+  let windows = 0, notices = 0
+  const observed = {
+    subscribe: source.subscribe,
+    getSnapshot() {
+      const current = source.getSnapshot()
+      return { change: current.change, get entries() { windows++; return current.entries } }
+    },
+  }
+  const session = openSession(observed, 'long-window')
+  const release = session.reading.subscribe(() => { notices++ })
+  try {
+    const before = session.view()
+    for (let i = 0; i < 100; i++) source.append(entry('tool/result', Date.now(), { callId: `c${i}` }))
+    assert.equal(windows, 1, 'only initial subscription reads the window')
+    assert.equal(notices, 0)
+    source.replace(structuredClone(entries))
+    assert.equal(windows, 2, 'a replacement replays the full event window')
+    assert.equal(session.view(), before, 'equivalent replays preserve referential equality')
+    assert.equal(notices, 0)
+    const t = Date.now()
+    source.appendBatch([...requestEvents(2000, 1, t, 1500, 801, 40), ...requestEvents(2001, 1, t + 2000, 1400, 812, 60)])
+    assert.equal(windows, 2, 'mixed request boundaries append incrementally')
+    assert.equal(notices, 1)
+    assert.equal(session.view().history.length, 10)
+    assert.deepEqual(session.view().history.slice(0, 2).map(row => row.firstMs), [812, 801])
+    const appended = session.view()
+    source.replace(source.getSnapshot().entries)
+    assert.equal(session.view(), appended, 'incremental and full folds agree')
+    assert.equal(notices, 1)
+  } finally { release(); session.stop() }
+}
+
 // 1. A rebaseline replaces the window mid-request. The request then finishes and
 //    arrives *inside* that replacement, so the append-only path never sees its
 //    end. The reading must still know it happened.
@@ -883,12 +1017,13 @@ function openSession(source, id) {
   assert.equal(source.reads() - before, 20, 'a token flood must not refold the window')
   assert.equal(session.view().firstMs, 100, 'the first chunk is the first, not the last')
 
-  // A durable event does refold — that extra read is the tell — and the fold has
-  // to agree with every patch it never re-read.
+  // The same append fast path ignores durable events unrelated to the reading.
   const beforeDurable = source.reads()
+  const beforeTool = session.view()
   source.append(entry('tool/call', t + 900, { turn: 3, step: 1, callId: 'c1', name: 'x', input: {} }))
-  assert.equal(source.reads() - beforeDurable, 2, 'a durable event refolds once')
-  assert.equal(session.view().firstMs, 100, 'a refold keeps the chunk it never re-read')
+  assert.equal(source.reads() - beforeDurable, 1)
+  assert.equal(session.view(), beforeTool)
+  assert.equal(session.view().firstMs, 100, 'a tool call does not lose the first chunk')
   assert.equal(session.view().phase, 'streaming')
   session.stop()
 }

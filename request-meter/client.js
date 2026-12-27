@@ -36,8 +36,6 @@ window.__ModuleLoader__.load({
     const LATE_MS = 20000
     /** Remembered requests, newest first. */
     const HISTORY_LIMIT = 10
-    /** Session reading sources kept alive for reuse; the rest are re-derived on demand. */
-    const SOURCE_CACHE_LIMIT = 32
     /**
      * Above this the quotient is not a generation speed at all: the answer
      * reached the Client in one piece, so the decode window is a millisecond or
@@ -469,11 +467,6 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
-    /** Round one duration to the tenth of a second the reading displays. */
-    function roundTenth(value) {
-      return value === null || value === undefined ? null : Math.round(value / 100) * 100
-    }
-
     /** Output tokens one usage report carries, or null when it carries none. */
     function outputTokensOf(usage) {
       if (usage === null || typeof usage !== 'object') return null
@@ -677,11 +670,9 @@ window.__ModuleLoader__.load({
      * most wanted: the reading vanishes after a request, and the list empties.
      * Folding the window is idempotent, so those replays heal instead of erase.
      *
-     * Cost is why the folding is split: durable events arrive a handful of times
-     * per step, so refolding the whole window (a few thousand entries at most) is
-     * affordable; live chunks arrive per token, and a refold per token would not
-     * be. A transient batch therefore patches the open row alone — which is
-     * exactly the one entry a full fold would have changed anyway.
+     * Appends only advance the current step or close a new row. Replacements,
+     * older pages and settlements can rewrite earlier entries, so only those
+     * changes need to replay the window. Keep at most the last ten closed rows.
      * @param binding - Session binding whose event window is folded.
      * @returns a bare observable usable as a slot `hooks` value.
      */
@@ -692,8 +683,9 @@ window.__ModuleLoader__.load({
       // event carries an old timestamp, so taking it as "now" is what once made
       // a taken-over request show less elapsed time than its own first chunk.
       let skew = 0
-      /** Everything the window says, recomputed whenever a durable entry moves. */
+      /** The open or most recent step, bounded history and its summary. */
       let ledger
+      let lastRevision
       let cancelFeed = null
       let ticker = null
       let hideTimer = null
@@ -705,24 +697,30 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Fold the whole window into its completed rows plus the open one. */
-      function foldWindow(entries) {
-        const completed = []
-        let current = null
+      /** Append to a known prefix, or replay from scratch when no prefix is supplied. */
+      function foldWindow(entries, prefix) {
+        let completed = prefix?.completed ?? []
+        let current = prefix?.current ?? null
         for (const entry of entries) {
           const wasOpen = current !== null && current.end === null
           const next = fold(current, entry)
-          if (wasOpen && next !== null && next.end !== null) completed.push(next)
+          if (wasOpen && next !== null && next.end !== null) {
+            if (completed === prefix?.completed) completed = completed.slice()
+            completed.push(next)
+            if (completed.length > HISTORY_LIMIT) completed.shift()
+          }
           current = next
         }
         return { completed, current }
       }
 
-      /** Whether two folds produced the same completed rows, object for object. */
+      /** A replay creates fresh objects even when the visible measurements match. */
       function sameRows(left, right) {
+        if (left === right) return true
         if (left.length !== right.length) return false
         for (let index = 0; index < left.length; index += 1) {
-          if (left[index] !== right[index]) return false
+          const a = left[index], b = right[index]
+          if (a.start !== b.start || a.first !== b.first || a.end !== b.end || a.tokens !== b.tokens) return false
         }
         return true
       }
@@ -741,21 +739,21 @@ window.__ModuleLoader__.load({
        * counted as zero: a failed request is a missing sample, not a fast one.
        */
       function ledgerOf(completed) {
-        // A fold rebuilds every row, but only the ones it actually changed are new
-        // objects. Reusing the list then keeps the reading referentially equal, so
-        // an unchanged history does not repaint the pill.
+        // Preserve reference identity for subscribers when the visible rows match.
         if (ledger !== undefined && sameRows(ledger.completed, completed)) {
           return { completed, history: ledger.history, stats: ledger.stats }
         }
         const history = []
         const firsts = []
-        for (let index = completed.length - 1; index >= 0 && history.length < HISTORY_LIMIT; index -= 1) {
+        for (let index = completed.length - 1; index >= 0; index -= 1) {
           const row = completed[index]
           const first = row.first === null ? null : Math.max(0, row.first - row.start)
           if (first !== null) firsts.push(first)
           history.push({
-            firstMs: roundTenth(first),
-            totalMs: roundTenth(Math.max(0, row.end - row.start)),
+            // Rounding the endpoints before subtraction can erase a short decode
+            // window or inflate a one-shot response into a plausible TPS value.
+            firstMs: first,
+            totalMs: Math.max(0, row.end - row.start),
             tokens: row.tokens === undefined ? null : row.tokens,
             // The request's own end, on the client clock: the label then reads when
             // the request actually finished rather than when it was noticed.
@@ -773,7 +771,7 @@ window.__ModuleLoader__.load({
               // measured: the tooltip names the requests, and the median may rest
               // on fewer readings when a row never produced a first chunk.
               count: history.length,
-              medianMs: median === null ? null : roundTenth(median),
+              medianMs: median,
             },
         }
       }
@@ -786,8 +784,8 @@ window.__ModuleLoader__.load({
        * claim the Host clock is an hour behind and make a taken-over request
        * report less elapsed time than its own first chunk.
        */
-      function refold() {
-        const entries = binding.eventSource.getSnapshot()?.entries
+      function refold(windowSnapshot) {
+        const entries = windowSnapshot?.entries
         const { completed, current } = foldWindow(Array.isArray(entries) ? entries : [])
         ledger = { ...ledgerOf(completed), current }
       }
@@ -805,8 +803,8 @@ window.__ModuleLoader__.load({
           return {
             visible: true,
             phase: row.retry === null ? (firstMs === null ? 'waiting' : 'streaming') : 'retry',
-            firstMs: roundTenth(firstMs),
-            totalMs: roundTenth(Math.max(floor, Math.max(0, now - base))),
+            firstMs,
+            totalMs: Math.max(floor, now - base),
             history: ledger.history,
             stats: ledger.stats,
           }
@@ -816,8 +814,8 @@ window.__ModuleLoader__.load({
           return {
             visible: true,
             phase: 'done',
-            firstMs: roundTenth(firstMs),
-            totalMs: roundTenth(Math.max(firstMs === null ? 0 : firstMs, Math.max(0, row.end - row.start))),
+            firstMs,
+            totalMs: Math.max(firstMs ?? 0, row.end - row.start),
             history: ledger.history,
             stats: ledger.stats,
           }
@@ -876,35 +874,32 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /**
-       * A pure-transient batch: live chunks only. They arrive per token, so the
-       * open row is patched in place and the window is left alone.
-       */
-      function isTransientBatch(entries) {
-        return entries.every(entry => entry.type === 'transient')
-      }
-
       function onFeed() {
-        const change = binding.eventSource.getSnapshot()?.change
-        const appended = change?.kind === 'append' && Array.isArray(change.entries)
-        if (appended && isTransientBatch(change.entries)) {
+        const windowSnapshot = binding.eventSource.getSnapshot()
+        const change = windowSnapshot?.change
+        // A missed notification means the last delta alone cannot reconstruct
+        // the window. Replay the snapshot instead of losing a request boundary.
+        const revision = windowSnapshot?.revision
+        const gap = Number.isSafeInteger(revision) && Number.isSafeInteger(lastRevision) && revision !== lastRevision + 1
+        lastRevision = revision
+        if (ledger && !gap && change?.kind === 'append' && Array.isArray(change.entries)) {
+          // Do not read windowSnapshot.entries here: DSH materializes it lazily.
+          const { current, completed } = foldWindow(change.entries, ledger)
+          if (current === ledger.current) return
           noteClock(change.entries)
-          let current = ledger.current
-          for (const entry of change.entries) current = fold(current, entry)
-          ledger = { ...ledger, current }
+          ledger = { ...ledgerOf(completed), current }
         } else {
-          // A durable entry, a rebaseline, an older page or a settlement: every one
-          // of them can move more than the open row, so the window decides.
-          if (appended) noteClock(change.entries)
-          else if (change?.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
-          refold()
+          if (change?.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
+          refold(windowSnapshot)
         }
         refresh(true)
       }
 
       /** Re-read the whole window without notifying (React reads right after). */
       function prime() {
-        refold()
+        const windowSnapshot = binding.eventSource.getSnapshot()
+        lastRevision = windowSnapshot?.revision
+        refold(windowSnapshot)
         snapshot = derive()
         armTimers()
       }
@@ -947,29 +942,20 @@ window.__ModuleLoader__.load({
     /**
      * Resolve (and cache) the reading source for one Session generation.
      *
-     * A source subscribes to its Session only while something reads it, so the
-     * cache is a convenience rather than an owner: it keeps the snapshot alive
-     * across re-renders and drops the least recently read Session beyond the cap,
-     * so a long run over many Sessions cannot grow it without bound.
+     * The Host owns each binding. Share a source between readers of that exact
+     * generation without pinning its Session, context or event window after close.
      */
     function readingSources(ctx) {
-      const cache = new Map()
+      const cache = new WeakMap()
       return function sourceFor(sessionId) {
         if (typeof ctx.sessions.binding !== 'function') return DEAD_SOURCE
         const binding = ctx.sessions.binding(sessionId)
         const events = binding?.eventSource
         if (typeof events?.getSnapshot !== 'function' || typeof events.subscribe !== 'function') return DEAD_SOURCE
-        const cached = cache.get(sessionId)
-        if (cached !== undefined && cached.binding === binding) {
-          // Re-insert to mark it as most recently used.
-          cache.delete(sessionId)
-          cache.set(sessionId, cached)
-          return cached.source
-        }
+        const cached = cache.get(binding)
+        if (cached !== undefined) return cached
         const source = createReadingSource(binding)
-        cache.delete(sessionId)
-        cache.set(sessionId, { binding, source })
-        while (cache.size > SOURCE_CACHE_LIMIT) cache.delete(cache.keys().next().value)
+        cache.set(binding, source)
         return source
       }
     }

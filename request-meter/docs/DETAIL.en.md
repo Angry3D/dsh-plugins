@@ -18,8 +18,7 @@ never shown twice. The image above shows the below-composer position.
 Click the pill, or press Enter while it has focus, for the last ten requests —
 each with its first chunk, total time and TPS (tokens per second).
 
-While a request is in flight its row sits on top and counts as one of the ten: the
-list always has ten rows, so it does not change height when a request starts or ends.
+The list shows up to ten rows. A request in flight occupies the top row and counts toward that limit.
 
 ## Reading the numbers
 
@@ -29,13 +28,17 @@ list always has ten rows, so it does not change height when a request starts or 
 | Total | `step/start` → `assistant/message`, one model call | Tool execution is not included |
 | TPS | output tokens ÷ (total − first chunk) | The heading carries the unit, so cells hold bare numbers; `—` when there is no usage report or no usable generation window |
 
-`median first` is the median, not the mean: one unusually slow request does not
-become the number you see. The sample is the ten rows the dialog lists, so the
-figure and the list can always be checked against each other.
+TPS, median latency and colour bands use the original millisecond measurements.
+Only displayed values are rounded. For example, a first chunk at 851 ms and an
+end at 949 ms both display as `0.9s`, but the generation window is 98 ms.
+An output of 10 tokens in that window gives about 102 TPS.
+
+`median first` is the median, not the mean, so one unusually slow request has
+less influence on the reading.
 
 ## Colour
 
-Three bands — under 10 s green, 10–20 s amber, 20 s and beyond red. The dot always
+Three bands — under 10 s green, 10 s to under 20 s amber, 20 s and beyond red. The dot always
 carries the band; a figure joins it only once it leaves the normal range, so a
 normal request stays quiet.
 
@@ -49,10 +52,10 @@ normal request stays quiet.
 - A retry that never produces output keeps counting, by design: the figure is
   time spent waiting, not time spent generating.
 - Nothing is written to the session log and no extra model call is made.
-  Statistics are calculated and cached in memory, with no separate metric data
-  saved; after a reload, reconnect or session resume, they are rebuilt from the
-  loaded session event window. The host persists the position preference across
-  restarts. The save layer follows the host's existing configuration override rules.
+  The meter caches the last ten completed readings in memory and updates them
+  incrementally. Unrelated tool results do not trigger a recalculation. The cache
+  does not keep a session alive after the host releases it. A reload, reconnect
+  or session resume rebuilds the readings from the loaded session event window.
 - When the header position is selected, an embedded view without a header slot
   does not show the pill and does not fall back to below the composer.
 - Narrow screens may show an abbreviated reading. The full information remains
@@ -86,12 +89,10 @@ configuration override rules, and the choice survives a restart.
 ## Development
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/reading.test.mjs
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/position.test.mjs
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/config.test.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs
 ```
 
-The readings test drives the client module with synthetic Session events; the
+Run from the package directory. The contract test compares synthetic compact streams with DSH's own session statistics. The readings test drives the client module with synthetic Session events; the
 position test checks mutually exclusive registrations and settings lifecycles.
 Neither needs a browser or a React renderer, and neither is a visual-layout test.
 The configuration test uses the real Schema, preferring package dependencies.
