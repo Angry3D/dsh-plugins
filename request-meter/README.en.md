@@ -18,6 +18,8 @@ model request start?
 
 ## Install
 
+DSH range: `>=0.3.0-rc.1 <1.0.0-0`, including later 0.x prereleases. Automated tests run on DSH `0.4.0-rc.1`.
+
 ```bash
 dsh plugin add @relaxcoder/dsh-request-meter
 ```

@@ -14,6 +14,8 @@
 
 ## 安装
 
+DSH 版本范围：`>=0.3.0-rc.1 <1.0.0-0`，包括后续 0.x 预发布版。已在 DSH `0.4.0-rc.1` 运行自动化测试。
+
 ```bash
 dsh plugin add @relaxcoder/dsh-request-meter
 ```

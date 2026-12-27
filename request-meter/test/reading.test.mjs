@@ -213,6 +213,25 @@ module.apply(ctx)
 assert.equal(registration.options.name, 'conversation.composer.dock')
 assert.equal(registration.options.id, 'request-meter')
 
+// An incompatible session API should hide the reading, not break the composer.
+const sessions = ctx.sessions
+for (const candidate of [{}, { binding: () => ({}) }, { binding: () => ({ eventSource: {} }) }]) {
+  ctx.sessions = candidate
+  const reading = registration.options.inject('unsupported').hooks.reading
+  const unsubscribe = reading.subscribe(() => assert.fail('unexpected reading'))
+  assert.equal(reading.getSnapshot().visible, false)
+  unsubscribe()
+}
+let notify
+const partial = { getSnapshot: () => ({}), subscribe(fn) { notify = fn; return () => {} } }
+ctx.sessions = { binding: () => ({ eventSource: partial }) }
+const incomplete = registration.options.inject('partial-window').hooks.reading
+const stopIncomplete = incomplete.subscribe(() => {})
+notify()
+assert.equal(incomplete.getSnapshot().visible, false)
+stopIncomplete()
+ctx.sessions = sessions
+
 assert.equal(registered.id, '@relaxcoder/dsh-request-meter')
 assert.equal(registration.options.locale, 'request-meter')
 // A Harness Client package changes without notice, and a throwing import blanks

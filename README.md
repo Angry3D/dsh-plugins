@@ -5,8 +5,7 @@
 这是一个不断扩充的 DeepSeek Harness（DSH）插件包集合，所有包放在同一个仓库里，
 通过 `link:` 挂进 DSH profile。每个目录就是一个包。
 
-所有包都是纯 ESM，没有构建步骤，也没有 `node_modules`：运行中的 Harness 直接加载源码，
-所以改完文件、等插件重载后改动立刻生效。
+所有包都不需要构建。Harness 直接加载源码或配置，改动在插件重载后生效。
 
 ## 包含哪些插件
 
@@ -26,10 +25,9 @@
 
 ## 环境要求
 
-- DeepSeek Harness 版本落在各包 `engines.dsh` 声明的范围内（当前为 `^0.3.0-rc.1`），
-  详见[兼容性](#兼容性)。
+- DeepSeek Harness 版本满足目标包的 `engines.dsh`，详见[兼容性](#兼容性)。
 - 一个支持安装本地目录的 DSH profile 与插件管理器。
-- 除此之外不需要任何东西：不需要包管理器、不需要构建、没有运行时依赖。
+- 本地链接 `request-meter` 前，在该目录运行 `pnpm install --frozen-lockfile` 安装运行时依赖。
 
 ## 安装
 
@@ -57,21 +55,25 @@ plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/<dir
 测试放在有测试的包的 `test/` 目录下。要用 DSH 自带的 Electron 可执行文件来跑，不能用系统的 `node`：
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/*.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js
 ```
 
 部分测试需要从 `app.asar` 内部解析 DSH 的包，普通 Node 运行时读不到这些文件。
 
 ## 兼容性
 
-每个包都声明了 `engines.dsh`，当前是 `^0.3.0-rc.1`。这些插件用到了若干并非公开契约的接缝
-——`workspace.detachSession`、`ctx.sessions.liveEntryFor`、`workspace/session-activity`
-waterfall、`session_projcache` 存储域，以及客户端的 `dsh-client-ui-primitives` 模块——
-所以这个版本范围是刻意设置的警戒线，不是形式主义。每次升级 DSH 都应当复核它，
-而不是为了消除报错而放宽范围。
+`engines.dsh` 决定是否允许加载，不代表每个版本都经过实测。DSH 匹配预发布版，
+所以 `<1.0.0-0` 从第一个 1.0 预发布版起就会阻止加载。
 
-凡是 `engines.dsh` 拒绝当前运行版本的包，DSH 会拒绝安装或更新——这正是目的：
-失败应当发生在安装时，而不是发生在一次删除操作的中间。
+| 包 | DSH 范围 | 升级时关注 |
+|---|---|---|
+| `request-meter` | `>=0.3.0-rc.1 <1.0.0-0` | 会话事件、显示位置和设置保存 |
+| `trellis-workflow-state` | `>=0.3.0-rc.1 <1.0.0-0` | 工作流上下文与子代理派发 |
+| `mastergo-mcp` | `>=0.3.0-rc.1` | 内置 MCP 客户端的配置格式 |
+| `session-manager` | `^0.3.0-rc.1` | 直接删除会话目录，依赖私有退役方法和缓存结构。迁移并验证删除流程前不放宽范围。 |
+
+升级 DSH 时先跑测试，再验证相应功能。范围内的常规升级无需仅为版本号发版；
+新版本若改变所需接口，应适配或收紧范围。版本边界测试只检查准入，不会操作真实会话。
 
 ## 版本策略
 

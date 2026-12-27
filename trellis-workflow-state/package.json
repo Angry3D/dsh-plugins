@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-trellis-workflow-state",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Provides per-turn Trellis workflow snapshots and structured role dispatch in DeepSeek Harness sessions.",
@@ -25,6 +25,6 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.1 <1.0.0-0"
   }
 }

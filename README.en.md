@@ -5,9 +5,8 @@
 A growing collection of DeepSeek Harness (DSH) plugin bundles, kept in one
 repository and linked into a DSH profile. Each directory is one package.
 
-The packages are plain ESM with no build step and no `node_modules`: the running
-Harness loads the source directly, so an edit is live as soon as the plugin
-reloads.
+No build step is required. Harness loads source or configuration directly, so
+an edit takes effect when the plugin reloads.
 
 ## Plugins
 
@@ -29,10 +28,9 @@ anything.
 
 ## Requirements
 
-- DeepSeek Harness within the range each package declares in `engines.dsh`
-  (currently `^0.3.0-rc.1`); see [Compatibility](#compatibility).
+- DeepSeek Harness within the target package's `engines.dsh` range; see [Compatibility](#compatibility).
 - A DSH profile whose Plugin Manager can install a local directory.
-- Nothing else: no package manager, no build step, no runtime dependencies.
+- Before linking `request-meter` locally, run `pnpm install --frozen-lockfile` in its directory to install runtime dependencies.
 
 ## Installing
 
@@ -64,7 +62,7 @@ Test suites live in `test/` beside the packages that have them. Run them with th
 Electron binary that ships with DSH, not a system `node`:
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test session-manager/test/*.mjs
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --test test/*.mjs request-meter/test/*.mjs session-manager/test/*.mjs trellis-workflow-state/test/*.js
 ```
 
 Several tests resolve DSH packages from inside `app.asar`, which an ordinary
@@ -72,17 +70,19 @@ Node runtime cannot read.
 
 ## Compatibility
 
-Every package declares `engines.dsh`, currently `^0.3.0-rc.1`. The plugins reach
-into surfaces that are not public contracts — `workspace.detachSession`,
-`ctx.sessions.liveEntryFor`, the `workspace/session-activity` waterfall, the
-`session_projcache` storage domain, and the client's
-`dsh-client-ui-primitives` module — so the range is a deliberate tripwire, not a
-formality. Review it on every DSH upgrade instead of widening it to silence the
-check.
+`engines.dsh` controls loading, not which versions have been tested. DSH includes
+prereleases, so `<1.0.0-0` excludes even the first 1.0 prerelease.
 
-DSH refuses to install or update a package whose `engines.dsh` rejects the
-running version, which is the point: the failure belongs at install time, not in
-the middle of a delete.
+| Package | DSH range | Check on upgrade |
+|---|---|---|
+| `request-meter` | `>=0.3.0-rc.1 <1.0.0-0` | Session events, display positions and settings persistence |
+| `trellis-workflow-state` | `>=0.3.0-rc.1 <1.0.0-0` | Workflow context and subagent dispatch |
+| `mastergo-mcp` | `>=0.3.0-rc.1` | Built-in MCP client configuration |
+| `session-manager` | `^0.3.0-rc.1` | Deletes session directories directly and relies on private detach methods and cache storage. Migrate and verify deletion before widening the range. |
+
+Run the tests and check the affected features on DSH upgrades. An in-range
+upgrade alone needs no release. Adapt to incompatible APIs or narrow the range.
+The version boundary tests check admission only and never touch real sessions.
 
 ## Versioning
 

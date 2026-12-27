@@ -787,8 +787,8 @@ window.__ModuleLoader__.load({
        * report less elapsed time than its own first chunk.
        */
       function refold() {
-        const entries = binding.eventSource.getSnapshot().entries
-        const { completed, current } = foldWindow(entries)
+        const entries = binding.eventSource.getSnapshot()?.entries
+        const { completed, current } = foldWindow(Array.isArray(entries) ? entries : [])
         ledger = { ...ledgerOf(completed), current }
       }
 
@@ -885,8 +885,9 @@ window.__ModuleLoader__.load({
       }
 
       function onFeed() {
-        const change = binding.eventSource.getSnapshot().change
-        if (change.kind === 'append' && isTransientBatch(change.entries)) {
+        const change = binding.eventSource.getSnapshot()?.change
+        const appended = change?.kind === 'append' && Array.isArray(change.entries)
+        if (appended && isTransientBatch(change.entries)) {
           noteClock(change.entries)
           let current = ledger.current
           for (const entry of change.entries) current = fold(current, entry)
@@ -894,8 +895,8 @@ window.__ModuleLoader__.load({
         } else {
           // A durable entry, a rebaseline, an older page or a settlement: every one
           // of them can move more than the open row, so the window decides.
-          if (change.kind === 'append') noteClock(change.entries)
-          else if (change.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
+          if (appended) noteClock(change.entries)
+          else if (change?.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
           refold()
         }
         refresh(true)
@@ -954,8 +955,10 @@ window.__ModuleLoader__.load({
     function readingSources(ctx) {
       const cache = new Map()
       return function sourceFor(sessionId) {
+        if (typeof ctx.sessions.binding !== 'function') return DEAD_SOURCE
         const binding = ctx.sessions.binding(sessionId)
-        if (binding === undefined) return DEAD_SOURCE
+        const events = binding?.eventSource
+        if (typeof events?.getSnapshot !== 'function' || typeof events.subscribe !== 'function') return DEAD_SOURCE
         const cached = cache.get(sessionId)
         if (cached !== undefined && cached.binding === binding) {
           // Re-insert to mark it as most recently used.
@@ -1586,7 +1589,10 @@ window.__ModuleLoader__.load({
         const sourceFor = readingSources(ctx)
         const preferences = positionPreferences()
         ctx.inject(['configForms'], (child) => {
-          child.effect(() => preferences.attach(child.configForms.get(CONFIG_ENTRY)), 'request-meter: configuration form')
+          if (typeof child.configForms.get !== 'function') return
+          const form = child.configForms.get(CONFIG_ENTRY)
+          if (typeof form?.getSnapshot !== 'function' || typeof form.subscribe !== 'function' || typeof form.mutate !== 'function') return
+          child.effect(() => preferences.attach(form), 'request-meter: configuration form')
           child.slots.inject('plugins.bundle.config', () => child.slots.register({
             name: 'plugins.bundle.config', key: '@relaxcoder/dsh-request-meter', locale: NS,
             inject: () => ({ preferences }),

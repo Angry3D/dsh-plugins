@@ -1,6 +1,6 @@
 {
   "name": "@local/mastergo-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Connects the MasterGo design MCP server to DeepSeek Harness, with the access token read from the credential store.",
@@ -20,6 +20,6 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.1"
   }
 }
