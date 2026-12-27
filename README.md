@@ -9,15 +9,16 @@
 
 ## 包含哪些插件
 
-| 包 | 默认 | 作用 | 文档 |
+发布渠道、版本、风险和专项测试见[插件管理档案](PLUGIN_STATUS.md)。维护前请读 [AI 工作规范](AGENTS.md)。
+
+| 包 | 建议启用 | 作用 | 文档 |
 |---|---|---|---|
 | [`session-manager`](session-manager/) | 开 | 设置页：按名称和工作空间筛选全部会话，批量归档、恢复、永久删除已归档会话；会话行菜单里也有一项删除入口 | [EN](session-manager/docs/DETAIL.en.md) · [中文](session-manager/docs/DETAIL.zh.md) |
 | [`request-meter`](request-meter/) | 开 | 输入框下方或对话顶部右侧的读数胶囊：显示当前模型请求的首字耗时和总用时，空闲时显示中位首字，点开可看最近十次请求及 TPS | [README](request-meter/README.md) |
 | [`trellis-workflow-state`](trellis-workflow-state/) | 开 | 在 `trellis init --dsh` 初始化的工程里，为每轮对话注入 Trellis 工作流状态，并提供 `trellis_dispatch` 角色派发 | [EN](trellis-workflow-state/docs/DETAIL.en.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
 | [`mastergo-mcp`](mastergo-mcp/) | 关 | 接入 MasterGo 设计稿的 MCP 服务，访问令牌从凭据存储读取 | [EN](mastergo-mcp/docs/DETAIL.en.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 
-`mastergo-mcp` 默认关闭。开启后每次请求约多带 2 万 token 上下文，且对整个 profile
-的所有会话生效，因此只在做设计稿相关任务时打开，任务结束就关掉。
+`mastergo-mcp` 建议按需开启，不保证新装默认关闭。它影响整个 profile，工具与服务说明的实际开销取决于加载方式。不要关闭其他会话正在使用的服务。
 
 `request-meter` 已发布到 npm，包名 `@relaxcoder/dsh-request-meter`；其余包仍为
 `private: true`，从本仓库安装。版本号用来记录每个包演进到什么程度，
@@ -42,15 +43,7 @@ profile 会记录一条 `link:` 依赖，因此本仓库始终是唯一源码，
 
 ## 开发
 
-只改源码时，重载插件行就能生效。改到 bundle patch（`cordis.patch.yml`）或
-manifest 时，需要重装：
-
-```text
-plugin_manager  action:remove_bundle   target:@local/<name>
-plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/<dir>
-```
-
-重命名包也必须走这一对操作：旧依赖必须先移除，新包才能安装，否则会报 `already-installed`。
+源码修改后需要重载；更改 bundle patch 或包清单后，按运行中的插件管理器返回的应用状态和下一步提示操作。不要默认卸载重装，以免丢失本地配置。
 
 测试放在有测试的包的 `test/` 目录下。要用 DSH 自带的 Electron 可执行文件来跑，不能用系统的 `node`：
 

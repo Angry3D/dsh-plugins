@@ -10,16 +10,16 @@ an edit takes effect when the plugin reloads.
 
 ## Plugins
 
-| Package | Default | What it does | Docs |
+See the [plugin inventory](PLUGIN_STATUS.md) for distribution, versions, risks and focused tests. Read the [agent guidelines](AGENTS.md) before maintenance.
+
+| Package | Recommended | What it does | Docs |
 |---|---|---|---|
 | [`session-manager`](session-manager/) | on | Settings page to filter, archive, restore, and permanently delete archived Sessions; also a delete entry in the Session row menu | [EN](session-manager/docs/DETAIL.en.md) · [中文](session-manager/docs/DETAIL.zh.md) |
 | [`request-meter`](request-meter/) | on | A reading pill below the composer or at the right of the conversation header: first-chunk latency and total time of the live request, the median first chunk when idle, and the last ten requests with TPS on click | [README](request-meter/README.md) |
 | [`trellis-workflow-state`](trellis-workflow-state/) | on | Per-turn Trellis workflow snapshots and `trellis_dispatch` role dispatch inside projects initialized with `trellis init --dsh` | [EN](trellis-workflow-state/docs/DETAIL.en.md) · [中文](trellis-workflow-state/docs/DETAIL.zh.md) |
 | [`mastergo-mcp`](mastergo-mcp/) | off | Connects MasterGo's design MCP server; the access token is read from the credential store | [EN](mastergo-mcp/docs/DETAIL.en.md) · [中文](mastergo-mcp/docs/DETAIL.zh.md) |
 
-`mastergo-mcp` is off by default. While enabled it costs roughly 20k tokens of
-context on every request, for every Session in the profile, so turn it on for a
-design task and off when the task ends.
+Enable `mastergo-mcp` on demand; a new installation is not guaranteed to start disabled. Its switch affects the entire profile and context costs depend on how tools are loaded. Do not disable it while other sessions need it.
 
 `request-meter` is published to npm as `@relaxcoder/dsh-request-meter`; the
 other packages stay `private: true` and are installed from this repository.
@@ -47,16 +47,7 @@ packages you want.
 
 ## Developing
 
-A plain source edit needs nothing but a reload of the plugin row. A change to a
-bundle patch (`cordis.patch.yml`) or to a manifest needs a reinstall:
-
-```text
-plugin_manager  action:remove_bundle   target:@local/<name>
-plugin_manager  action:install_bundle  target:/absolute/path/to/dsh-plugins/<dir>
-```
-
-Renaming a package needs the same pair: the old dependency has to go before the
-new one can be installed, otherwise the install reports `already-installed`.
+Reload after changing source. For bundle patch or manifest changes, follow the running plugin manager's application status and next step. Do not uninstall and reinstall by default: this could discard local configuration.
 
 Test suites live in `test/` beside the packages that have them. Run them with the
 Electron binary that ships with DSH, not a system `node`:
