@@ -20,6 +20,8 @@ each with its first chunk, total time and TPS (tokens per second).
 
 The list shows up to ten rows. A request in flight occupies the top row and counts toward that limit.
 
+After 24 hours the time column shows whole days (`6d ago`). After 30 days it shows the local date (`2026-11-29`). Hover over a time to see the local completion date and time to the second.
+
 ## Reading the numbers
 
 | Reading | Span | Notes |

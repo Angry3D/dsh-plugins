@@ -111,6 +111,7 @@ window.__ModuleLoader__.load({
         tpsHead: 'TPS',
         minutesAgo: '{count} 分钟前',
         hoursAgo: '{count} 小时前',
+        daysAgo: '{count} 天前',
         unitSecond: '秒',
         unitMinute: '分',
         tpsUnknown: '—',
@@ -144,6 +145,7 @@ window.__ModuleLoader__.load({
         tpsHead: 'TPS',
         minutesAgo: '{count}m ago',
         hoursAgo: '{count}h ago',
+        daysAgo: '{count}d ago',
         unitSecond: 's',
         unitMinute: 'm',
         tpsUnknown: '—',
@@ -960,32 +962,27 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Wall-clock reading to the second, e.g. 18:37:12. */
-    function clockTime(at) {
+    const twoDigits = part => String(part).padStart(2, '0')
+
+    /** Keep the column short, but distinguish identical ages by local completion time. */
+    function requestTime(at, now, t) {
       const date = new Date(at)
-      return [date.getHours(), date.getMinutes(), date.getSeconds()]
-        .map(part => String(part).padStart(2, '0'))
-        .join(':')
-    }
-
-    /** Whether two timestamps fall on the same local calendar day. */
-    function sameDay(left, right) {
-      const a = new Date(left)
-      const b = new Date(right)
-      return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
-    }
-
-    /**
-     * Label of one remembered request: its wall clock while it is still part of
-     * "now", its age once it is old — or once it belongs to an earlier day, where
-     * a bare clock reading would read as unsorted.
-     */
-    function timeLabel(at, now, t) {
+      if (!Number.isFinite(date.getTime())) return '—'
+      const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(twoDigits).join('-')
+      const clock = [date.getHours(), date.getMinutes(), date.getSeconds()].map(twoDigits).join(':')
       const age = Math.max(0, now - at)
-      if (age < CLOCK_WINDOW_MS && sameDay(at, now)) return clockTime(at)
       const minutes = Math.max(1, Math.floor(age / 60000))
-      if (minutes < 60) return fill(t('minutesAgo'), { count: minutes })
-      return fill(t('hoursAgo'), { count: Math.floor(minutes / 60) })
+      const hours = Math.floor(minutes / 60)
+      const days = Math.floor(hours / 24)
+      let label
+      // A bare clock just before midnight would look newer than today's rows.
+      if (age < CLOCK_WINDOW_MS && date.toDateString() === now.toDateString()) label = clock
+      else if (minutes < 60) label = fill(t('minutesAgo'), { count: minutes })
+      else if (hours < 24) label = fill(t('hoursAgo'), { count: hours })
+      else if (days < 30) label = fill(t('daysAgo'), { count: days })
+      else label = day
+      const exact = `${day} ${clock}`
+      return h('time', { dateTime: date.toISOString(), title: exact, 'aria-label': `${label} · ${exact}` }, label)
     }
 
     /**
@@ -1217,7 +1214,7 @@ window.__ModuleLoader__.load({
             retrying ? COLOR_WARN : figureColor(totalMs))
           : rowNode('live', t('live'), firstMs, totalMs, null, false))
       }
-      const now = Date.now()
+      const now = new Date(Date.now())
       // The dialog promises ten rows, so it keeps exactly ten of them: the row
       // still in flight is one of the ten, not an eleventh stacked on top. A
       // request starting or ending then swaps which row is on top without
@@ -1225,9 +1222,9 @@ window.__ModuleLoader__.load({
       // it is being read. While a request runs the oldest completed row steps
       // aside; it is back the moment the live row becomes a completed one.
       const historyShown = liveRow ? HISTORY_LIMIT - 1 : HISTORY_LIMIT
-      for (let index = 0; index < history.length && index < historyShown; index += 1) {
+      for (let index = 0; open && index < history.length && index < historyShown; index += 1) {
         const item = history[index]
-        panelRows.push(rowNode(`row-${index}`, timeLabel(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true))
+        panelRows.push(rowNode(`row-${index}`, requestTime(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true))
       }
 
       const panelPlacement = () => {

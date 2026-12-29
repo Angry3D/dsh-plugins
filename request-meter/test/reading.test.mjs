@@ -581,10 +581,10 @@ assert.ok(texts(panelOf(shortLive)).join('').includes('最近 4 次请求'))
 
 const realNow = Date.now
 const at = (year, month, day, hour, minute, second) => new Date(year, month - 1, day, hour, minute, second).getTime()
-const labelFor = (now, requestAt) => {
+const labelFor = (now, requestAt, dictionary) => {
   Date.now = () => now
   const rows = rowCells(render({ visible: true, phase: 'summary', firstMs: null, totalMs: null, stats: null,
-    history: [{ firstMs: 800, totalMs: 3400, tokens: null, at: requestAt }] }))
+    history: [{ firstMs: 800, totalMs: 3400, tokens: null, at: requestAt }] }, dictionary))
   return rows[0][0]
 }
 try {
@@ -594,7 +594,25 @@ try {
   assert.equal(labelFor(noon, noon - 31 * 60000), '31 分钟前')
   assert.equal(labelFor(noon, noon - 90 * 60000), '1 小时前')
   assert.equal(labelFor(noon, noon - 2 * 3600000), '2 小时前')
-  assert.equal(labelFor(noon, noon - 26 * 3600000), '26 小时前')
+  const day = 24 * 3600000
+  assert.equal(labelFor(noon, noon - day + 1), '23 小时前')
+  assert.equal(labelFor(noon, noon - day), '1 天前')
+  assert.equal(labelFor(noon, noon - 26 * 3600000), '1 天前')
+  for (const [hours, days] of [[147, 6], [171, 7], [234, 9], [252, 10]]) {
+    assert.equal(labelFor(noon, noon - hours * 3600000), `${days} 天前`)
+    assert.equal(labelFor(noon, noon - hours * 3600000, runtimeDictionary.en), `${days}d ago`)
+  }
+  assert.equal(labelFor(noon, noon - 30 * day + 1), '29 天前')
+  const local = at(2025, 12, 31, 0, 3, 4)
+  assert.equal(labelFor(local + 30 * day, local), '2025-12-31')
+  assert.equal(labelFor(noon, local, runtimeDictionary.en), '2025-12-31')
+  const retry = render({ visible: true, phase: 'retry', totalMs: 20000, stats: null,
+    history: [234, 237].map(hours => ({ firstMs: null, totalMs: 2200, tokens: null, at: noon - hours * 3600000 })) })
+  assert.deepEqual(rowCells(retry).map(row => row[0]), ['重试中', '9 天前', '9 天前'])
+  const times = collect(panelOf(retry), node => node.type === 'time')
+  assert.deepEqual(times.map(node => node.props.title), ['2026-11-29 18:00:00', '2026-11-29 15:00:00'])
+  assert.equal(Date.parse(times[0].props.dateTime), noon - 234 * 3600000)
+  assert.ok(times[0].props['aria-label'].includes(times[0].props.title))
   // Just after midnight a request from last night is an age, not "23:55" sitting
   // under "00:05" as if the column were unsorted.
   assert.equal(labelFor(at(2026, 12, 10, 0, 10, 0), at(2026, 12, 9, 23, 55, 0)), '15 分钟前')
