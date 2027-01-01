@@ -131,3 +131,49 @@ test('success append before transient retirement counts only durable deltas and 
   assert.deepEqual(m.replace([start, message, end]).history[0], row)
   assert.equal(m.replace(call()).history[0].speed.kind, 'valid', 'same timing, changed evidence')
 })
+
+function history(rates) {
+  return rates.flatMap((tokens, i) => call({ tokens, start: (i - rates.length) * 10000, turn: i + 10 }))
+}
+
+test('a long first wait needs three earlier independent route samples; never substitute their median', t => {
+  const m = meter(t)
+  const candidate = call({ first: 6465, span: 326, tokens: 25 })
+  const prior = history([40, 50, 60])
+  const measure = (rows, tail = candidate) => m.replace([...rows, ...tail]).history[0].speed
+  assert.equal(measure(prior).kind, 'valid')
+  assert.equal(measure(prior).rate, 25 / 0.326)
+  assert.equal(measure(prior, call({ first: 6000, span: 250, tokens: 25 })).kind, 'valid')
+  assert.equal(measure(prior, call({ first: 6000, span: 250, tokens: 26 })).kind, 'unavailable')
+  assert.equal(measure(prior, call({ first: 4750, span: 250, tokens: 26 })).kind, 'valid', 'exactly 5%')
+  assert.equal(measure(prior, call({ first: 2700, span: 300, tokens: 90 })).kind, 'unavailable')
+  assert.equal(measure(prior, call({ first: 1200, span: 300, tokens: 90 })).kind, 'valid', 'exactly 20%')
+  const two = prior.slice(0, 4)
+  for (const variant of [
+    { model: 'other' }, { provider: 'other' }, { model: '' }, { provider: '' }, { interrupted: true },
+    { spread: 0 }, { first: 6000, span: 300 }, { span: 150 }, { turn: 10 }, { start: 20000 },
+  ]) {
+    assert.equal(measure([...two, ...call({ turn: 12, start: -10000, tokens: 50, ...variant })]).kind, 'uncertain', JSON.stringify(variant))
+  }
+  assert.equal(measure([...prior, event('session/end-seed', -1, { inherited: true })]).kind, 'uncertain')
+  assert.equal(measure([]).kind, 'uncertain', 'replace drops old samples')
+  assert.equal(m.prepend(prior).history[0].speed.kind, 'valid', 'older page can supply evidence')
+  assert.equal(meter(t, candidate).view().history[0].speed.kind, 'uncertain', 'no cross-binding samples')
+})
+
+test('route baseline uses at most nine, averages the two middle rates, and never self-validates exceptions', t => {
+  const m = meter(t)
+  const candidate = call({ first: 6000, span: 250, tokens: 27 })
+  for (const rates of [[40, 40, 60, 300], [300, 300, 40, 40, 40, 40, 50, 60, 60, 60, 60]]) {
+    assert.equal(m.replace([...history(rates), ...candidate]).history[0].speed.kind, 'unavailable')
+  }
+  const prior = history([40, 50, 60])
+  const exception = call({ turn: 99, start: -8000, first: 6000, span: 250, tokens: 25 })
+  m.replace(prior)
+  assert.equal(m.append(...exception).history[0].speed.kind, 'valid')
+  const view = m.append(...candidate)
+  assert.equal(view.history[0].speed.kind, 'unavailable')
+  assert.deepEqual(m.replace([...prior, ...exception, ...candidate]).history, view.history)
+  const unrelated = Array.from({ length: 8 }, (_, i) => call({ turn: i + 100, start: -8000 + i * 500, span: 300, first: 100, model: `m${i}` })).flat()
+  assert.equal(m.replace([...prior, ...unrelated, ...candidate]).history[0].speed.kind, 'uncertain')
+})

@@ -46,6 +46,8 @@ window.__ModuleLoader__.load({
     const MAX_TPS = 5000
     const MIN_DECODE_MS = 50
     const SHORT_DECODE_MS = 250
+    const ROUTE_LIMIT = 8
+    const SAMPLE_LIMIT = 9
     /**
      * Reserved inline size: wide enough for the longest ordinary two-figure
      * reading, so the row never reflows as numbers grow a digit. In em, so a
@@ -510,7 +512,7 @@ window.__ModuleLoader__.load({
     // Decide once per completed row, not on each render. A low-confidence
     // figure is still this call's measured quotient, never a substituted rate.
     const unavailable = reason => ({ kind: 'unavailable', rate: null, reason })
-    function measureSpeed(row) {
+    function measureSpeed(row, routes) {
       if (row.outcome !== 'success') return unavailable('incomplete')
       if (row.retries) return unavailable('retry')
       if (row.first === null) return unavailable('noFirst')
@@ -522,10 +524,30 @@ window.__ModuleLoader__.load({
       if (decode < MIN_DECODE_MS) return unavailable('short')
       const spread = row.timing.last - row.timing.first
       if (row.timing.first === null || spread < Math.max(10, decode / 10)) return unavailable('burst')
+
+      // Scope the reference to this binding and exact provider/model. Keep it
+      // separate from the ten visible rows, and never seed it with an exception.
+      const route = row.provider && row.model ? JSON.stringify([row.provider, row.model]) : null
+      const samples = routes.get(route) ?? []
+      const shortShare = decode < total * 0.2
+      const tinyShare = decode < total * 0.05
+      if (shortShare || decode < SHORT_DECODE_MS || rate > 1000) {
+        const prior = samples.filter(sample => sample.end < row.end)
+        const median = prior.length >= 3 ? medianOf(prior.map(sample => sample.rate)) : null
+        if (median !== null && rate > median * (tinyShare ? 2 : 4)) return unavailable('unusual')
+        if (tinyShare && median === null) return { kind: 'uncertain', rate, reason: 'unusual' }
+      }
       if (decode < SHORT_DECODE_MS) return { kind: 'uncertain', rate, reason: 'short' }
       if (spread < decode / 2) return { kind: 'uncertain', rate, reason: 'burst' }
-      if (rate > 1000 || decode < total * 0.05 || (decode < total * 0.2 && rate > 400)) {
+      if (rate > 1000 || (shortShare && rate > 400)) {
         return { kind: 'uncertain', rate, reason: 'unusual' }
+      }
+      if (route && !shortShare && !samples.some(s => s.turn === row.turn && s.step === row.step)) {
+        samples.push({ turn: row.turn, step: row.step, end: row.end, rate })
+        if (samples.length > SAMPLE_LIMIT) samples.shift()
+        routes.delete(route)
+        routes.set(route, samples)
+        if (routes.size > ROUTE_LIMIT) routes.delete(routes.keys().next().value)
       }
       return { kind: 'valid', rate, reason: null }
     }
@@ -773,12 +795,14 @@ window.__ModuleLoader__.load({
       function foldWindow(entries, prefix) {
         let completed = prefix?.completed ?? []
         let current = prefix?.current ?? null
+        const routes = prefix?.routes ?? new Map()
         for (const entry of entries) {
+          if (entry.event.type === 'session/end-seed' && entry.event.data.inherited) routes.clear()
           const wasOpen = current !== null && current.end === null
           const next = fold(current, entry)
           if (wasOpen && next !== null && next.end !== null) {
             if (completed === prefix?.completed) completed = completed.slice()
-            next.speed = measureSpeed(next)
+            next.speed = measureSpeed(next, routes)
             completed.push(next)
             if (completed.length > HISTORY_LIMIT) completed.shift()
           } else if (next !== current && next?.end != null && completed.at(-1) === current) {
@@ -788,7 +812,7 @@ window.__ModuleLoader__.load({
           }
           current = next
         }
-        return { completed, current }
+        return { completed, current, routes }
       }
 
       /** A replay creates fresh objects even when the visible measurements match. */
@@ -870,8 +894,8 @@ window.__ModuleLoader__.load({
        */
       function refold(windowSnapshot) {
         const entries = windowSnapshot?.entries
-        const { completed, current } = foldWindow(Array.isArray(entries) ? entries : [])
-        ledger = { ...ledgerOf(completed), current }
+        const { completed, current, routes } = foldWindow(Array.isArray(entries) ? entries : [])
+        ledger = { ...ledgerOf(completed), current, routes }
       }
 
       function derive() {
@@ -968,10 +992,10 @@ window.__ModuleLoader__.load({
         lastRevision = revision
         if (ledger && !gap && change?.kind === 'append' && Array.isArray(change.entries)) {
           // Do not read windowSnapshot.entries here: DSH materializes it lazily.
-          const { current, completed } = foldWindow(change.entries, ledger)
+          const { current, completed, routes } = foldWindow(change.entries, ledger)
           if (current === ledger.current) return
           noteClock(change.entries)
-          ledger = { ...ledgerOf(completed), current }
+          ledger = { ...ledgerOf(completed), current, routes }
         } else {
           if (change?.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
           refold(windowSnapshot)
