@@ -6,7 +6,7 @@
 
 | 目录 | 包名 | 仓库版本 | private | 发布渠道 | npm 已发布 | 市场已收录 | 建议启用 | 风险 |
 |---|---|---|---|---|---|---|---|---|
-| `request-meter` | `@relaxcoder/dsh-request-meter` | 0.3.5 | 否 | GitHub + npm | 是 | 是 | 常开 | 低：读数、显示偏好 |
+| `request-meter` | `@relaxcoder/dsh-request-meter` | 0.4.0 | 否 | GitHub + npm | 是 | 是 | 常开 | 低：读数、显示偏好 |
 | `session-manager` | `@local/dsh-session-manager` | 0.2.1 | 是 | 仅 GitHub | 否 | 否 | 常开 | 高：会话永久删除 |
 | `trellis-workflow-state` | `@local/dsh-trellis-workflow-state` | 0.2.0 | 是 | 仅 GitHub | 否 | 否 | 常开 | 中：上下文、任务派发 |
 | `mastergo-mcp` | `@local/mastergo-mcp` | 0.1.3 | 是 | 仅 GitHub | 否 | 否 | 按需 | 中：凭据、网络、全局开关 |
@@ -17,7 +17,7 @@
 
 | 插件 | 重点验证 | 专项测试 |
 |---|---|---|
-| request-meter | 合成事件、重连、首字与 TPS、切换位置；不得写会话日志 | `request-meter/test/*.mjs` |
+| request-meter | DSH 流与统计契约、重试和回放、工具与压缩、TPS 分级和样本隔离、双位置与计时清理；不得写会话日志 | `request-meter/test/*.mjs` |
 | session-manager | 只用内存会话和隔离的 DSH 注册表；检查归档、忙碌、连带范围及部分失败 | `session-manager/test/*.mjs` |
 | trellis-workflow-state | 临时工程、真实 DSH 接口和消息结构；不得派发真实任务 | `trellis-workflow-state/test/*.js` |
 | mastergo-mcp | 仅用模拟凭据离线验证配置和启动行为；不启动上游服务 | `mastergo-mcp/test/*.mjs` |

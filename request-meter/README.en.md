@@ -2,23 +2,22 @@
 
 [中文](https://github.com/Angry3D/dsh-plugins/blob/main/request-meter/README.md) · **English**
 
-A DeepSeek Harness plugin that puts one reading pill below the composer or at
-the right of the conversation header and answers one question: how fast did this
-model request start?
+One pill below the composer or at the right of the DeepSeek Harness conversation header shows how long the first chunk took and whether you're waiting for the model, tools or context compaction.
 
 ![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://raw.githubusercontent.com/Angry3D/dsh-plugins/main/request-meter/docs/preview.png)
 
-- **While a request runs** — the first-chunk latency, then the running total.
-- **While it retries** — how long it has been waiting, counted from the first
-  failure rather than from the request.
-- **When the session is idle** — the median first chunk of the ten most recent
-  requests.
-- **On click** — the last ten requests, each with its first chunk, total time and
-  TPS (tokens per second).
+The image shows the earlier panel. **0.4.0** adds outcomes, sample counts and speed indicators:
+
+- **During a request**, see the wait, then first-chunk latency alongside the running total. The retry clock starts at the first retry in a continuous wait.
+- **Tools and compaction** have their own clocks and take no request rows. Between steps the pill reads “processing”.
+- **When idle**, see the median first-chunk latency over the last ten ended requests. If none has a first chunk, “no first chunk” still opens the history.
+- **Click to expand** for failures, cancellations, interruptions, retries and sample counts. Plain TPS values passed the checks, `≈` means low confidence and `—` means no reliable speed. Hover for the reason.
+
+The meter uses the session events DSH has already loaded. It makes no extra requests and stores no readings on disk.
 
 ## Install
 
-DSH range: `>=0.3.0-rc.1 <1.0.0-0`, including later 0.x prereleases. Automated tests run on DSH `0.4.0-rc.1`.
+DSH range: `>=0.3.0-rc.1 <1.0.0-0`, including later 0.x prereleases. Automated tests use DSH `0.4.0-rc.2` modules with isolated data.
 
 ```bash
 dsh plugin add @relaxcoder/dsh-request-meter

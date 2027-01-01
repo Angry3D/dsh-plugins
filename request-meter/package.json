@@ -1,8 +1,8 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "type": "module",
-  "description": "Displays request latency below the composer or in the conversation header, with one saved position, recent readings and output speed on click.",
+  "description": "Shows request latency, retries, tools and context compaction in DeepSeek Harness. Open the pill for recent requests and confidence-rated output speeds.",
   "license": "MIT",
   "homepage": "https://github.com/Angry3D/dsh-plugins/tree/main/request-meter",
   "repository": {
