@@ -43,7 +43,9 @@ window.__ModuleLoader__.load({
      * A real single stream decodes in the hundreds, so the ceiling sits far above
      * anything measured today and only turns away the impossible ones.
      */
-    const MAX_TPS = 9999
+    const MAX_TPS = 5000
+    const MIN_DECODE_MS = 50
+    const SHORT_DECODE_MS = 250
     /**
      * Reserved inline size: wide enough for the longest ordinary two-figure
      * reading, so the row never reflows as numbers grow a digit. In em, so a
@@ -446,27 +448,38 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /**
-     * First-token time inside one durable compact Assistant stream.
-     * Fallback for a request whose live frames the Client never observed.
-     */
-    function streamFirstTokenTime(records) {
-      if (!Array.isArray(records)) return undefined
+    // Only the durable stream can prove output was spread across time. Live
+    // frames may be missing, replayed, or still present beside the same message.
+    // Cache scalar facts by immutable stream identity, never its text or args.
+    const streamFacts = new WeakMap()
+    function outputTiming(records) {
+      if (!Array.isArray(records)) return { first: null, last: null }
+      const known = streamFacts.get(records)
+      if (known) return known
+      let first = null, last = null, invalid = false
+      function observe(time) {
+        if (!Number.isFinite(time) || (last !== null && time < last)) { invalid = true; return }
+        first ??= time
+        last = time
+      }
       for (const record of records) {
         if (record.type === 'chunk') {
-          if (isTokenDelta(record.chunk)) return record.time
+          if (isTokenDelta(record.chunk)) observe(record.time)
           continue
         }
-        if (record.type === 'tool-call-chunks' && record.name !== undefined) return record.time0
-        const fragments = record.type === 'tool-call-chunks' ? record.args : record.texts
+        const tool = record.type === 'tool-call-chunks'
+        if (tool && record.name !== undefined) observe(record.time0)
+        const fragments = tool ? record.args : record.texts
         if (!Array.isArray(fragments)) continue
         let time = record.time0
         for (let index = 0; index < fragments.length; index += 1) {
-          if (index > 0) time += record.dt[index - 1]
-          if (fragments[index] !== '') return time
+          if (index > 0) time += record.dt?.[index - 1]
+          if (fragments[index] !== '') observe(time)
         }
       }
-      return undefined
+      const facts = { first, last, invalid }
+      streamFacts.set(records, facts)
+      return facts
     }
 
     /** Output tokens one usage report carries, or null when it carries none. */
@@ -485,13 +498,36 @@ window.__ModuleLoader__.load({
      * a window, or above {@link MAX_TPS} there is no honest number to show.
      */
     function tokensPerSecond(firstMs, totalMs, tokens) {
-      if (tokens === null || tokens === undefined || tokens <= 0) return null
-      if (firstMs === null || firstMs === undefined || totalMs === null || totalMs === undefined) return null
+      if (!Number.isSafeInteger(tokens) || tokens <= 0) return null
+      if (!Number.isFinite(firstMs) || firstMs < 0 || !Number.isFinite(totalMs)) return null
       const decode = totalMs - firstMs
       if (decode <= 0) return null
       const rate = tokens / (decode / 1000)
       if (!Number.isFinite(rate) || rate <= 0 || rate > MAX_TPS) return null
       return rate
+    }
+
+    // Decide once per completed row, not on each render. A low-confidence
+    // figure is still this call's measured quotient, never a substituted rate.
+    const unavailable = reason => ({ kind: 'unavailable', rate: null, reason })
+    function measureSpeed(row) {
+      if (row.outcome !== 'success') return unavailable('incomplete')
+      if (row.retries) return unavailable('retry')
+      if (row.first === null) return unavailable('noFirst')
+      if (row.tokens === null) return unavailable('noUsage')
+      const total = row.end - row.start
+      const decode = row.end - row.first
+      const rate = tokensPerSecond(row.first - row.start, total, row.tokens)
+      if (rate === null || row.timing.invalid || row.timing.last > row.end) return unavailable('invalid')
+      if (decode < MIN_DECODE_MS) return unavailable('short')
+      const spread = row.timing.last - row.timing.first
+      if (row.timing.first === null || spread < Math.max(10, decode / 10)) return unavailable('burst')
+      if (decode < SHORT_DECODE_MS) return { kind: 'uncertain', rate, reason: 'short' }
+      if (spread < decode / 2) return { kind: 'uncertain', rate, reason: 'burst' }
+      if (rate > 1000 || decode < total * 0.05 || (decode < total * 0.2 && rate > 400)) {
+        return { kind: 'uncertain', rate, reason: 'unusual' }
+      }
+      return { kind: 'valid', rate, reason: null }
     }
 
     /** One rate at the reading's own precision: wholes, tenths below ten. */
@@ -644,7 +680,7 @@ window.__ModuleLoader__.load({
         case 'assistant/attempt': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
-          const exact = streamFirstTokenTime(event.data.stream)
+          const exact = outputTiming(event.data.stream).first
           // A failed attempt's live frames retire at settlement. Keep its first
           // output from the durable stream, like the Host's statistics fold, but
           // never let its usage leak into a later attempt on the same step.
@@ -653,18 +689,19 @@ window.__ModuleLoader__.load({
         case 'assistant/message': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
-          const exact = streamFirstTokenTime(event.data.stream)
+          const timing = outputTiming(event.data.stream)
           const tokens = outputTokensOf(event.data.usage)
           const source = event.data.message?.source
           return {
             ...closeStep(row, event.time, event.data.interrupted ? 'interrupted' : 'success'),
-            first: row.first ?? exact ?? null,
+            first: row.attempts ? row.first ?? timing.first : timing.first,
+            timing,
             // A prior non-message attempt followed by this message is a resend,
             // even when a retry policy didn't publish its own retry events.
             retries: Math.max(row.retries, row.attempts),
             provider: typeof source?.provider === 'string' ? source.provider : null,
             model: typeof source?.model === 'string' ? source.model : null,
-            tokens: tokens ?? row.tokens,
+            tokens,
           }
         }
         case 'llm/retry': {
@@ -741,6 +778,7 @@ window.__ModuleLoader__.load({
           const next = fold(current, entry)
           if (wasOpen && next !== null && next.end !== null) {
             if (completed === prefix?.completed) completed = completed.slice()
+            next.speed = measureSpeed(next)
             completed.push(next)
             if (completed.length > HISTORY_LIMIT) completed.shift()
           } else if (next !== current && next?.end != null && completed.at(-1) === current) {
@@ -761,7 +799,8 @@ window.__ModuleLoader__.load({
           const a = left[index], b = right[index]
           if (a.start !== b.start || a.first !== b.first || a.end !== b.end || a.tokens !== b.tokens ||
               a.retries !== b.retries || a.outcome !== b.outcome || a.errorKind !== b.errorKind ||
-              a.provider !== b.provider || a.model !== b.model) return false
+              a.provider !== b.provider || a.model !== b.model || a.speed.kind !== b.speed.kind ||
+              a.speed.reason !== b.speed.reason) return false
         }
         return true
       }
@@ -799,6 +838,7 @@ window.__ModuleLoader__.load({
             outcome: row.outcome,
             retries: row.retries,
             errorKind: row.errorKind,
+            speed: row.speed,
             // The request's own end, on the client clock: the label then reads when
             // the request actually finished rather than when it was noticed.
             at: row.end + skew,
@@ -1227,10 +1267,10 @@ window.__ModuleLoader__.load({
         ? '—'
         : formatDuration(value, LIST_SECOND, LIST_MINUTE))
 
-      const rowNode = (key, timeText, firstValue, totalValue, tokens, measured, totalColor) => {
+      const rowNode = (key, timeText, firstValue, totalValue, tokens, measured, totalColor, speed) => {
         // Never dropped silently: a request whose speed cannot be measured keeps
         // its cell and says so, and the heading's question mark explains the dash.
-        const rate = measured ? tokensPerSecond(firstValue, totalValue, tokens) : null
+        const rate = speed ? speed.rate : measured ? tokensPerSecond(firstValue, totalValue, tokens) : null
         // Five cells, one per column of the table grid — including the empty one
         // that opens the gap. Every row must feed the same five tracks, or the
         // heading's labels line up with their own widths instead of the values'.
@@ -1242,7 +1282,7 @@ window.__ModuleLoader__.load({
           h('span', {
             key: 'speed',
             className: measured && rate === null ? 'request-meter__cell request-meter__unmeasured' : 'request-meter__cell',
-          }, measured ? (rate === null ? t('tpsUnknown') : formatTps(rate)) : ''),
+          }, measured ? (rate === null ? t('tpsUnknown') : (speed?.kind === 'uncertain' ? '≈' : '') + formatTps(rate)) : ''),
         ])
       }
 
@@ -1266,7 +1306,7 @@ window.__ModuleLoader__.load({
       const historyShown = liveRow ? HISTORY_LIMIT - 1 : HISTORY_LIMIT
       for (let index = 0; open && index < history.length && index < historyShown; index += 1) {
         const item = history[index]
-        panelRows.push(rowNode(`row-${index}`, requestTime(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true))
+        panelRows.push(rowNode(`row-${index}`, requestTime(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true, undefined, item.speed))
       }
 
       const panelPlacement = () => {

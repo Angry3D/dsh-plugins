@@ -33,16 +33,18 @@ function readingFor(eventSource) {
   return slot.inject('test-session').hooks.reading
 }
 
-test('request meter uses the same millisecond boundaries and output counts as DSH', { skip }, async () => {
+async function hostContract() {
   const require = createRequire(join(install, 'package.json'))
-  const { AssistantStreamAccumulator } = require('@deepseek-ai/dsh-llm')
   // The package registers its projection through apply; no private file imports.
   let projection
   await require('@deepseek-ai/dsh-session-stats').apply({
     sessionProjections: { register(unit) { if (unit.key === 'sessionStats') projection = unit } },
   })
   assert.ok(projection, 'DSH registered sessionStats')
+  return { projection, llm: require('@deepseek-ai/dsh-llm') }
+}
 
+function feed() {
   let snapshot = { entries: [], revision: 0, hasMore: false }, notify
   const meter = readingFor({
     getSnapshot: () => snapshot,
@@ -52,7 +54,12 @@ test('request meter uses the same millisecond boundaries and output counts as DS
     snapshot = { entries, revision: snapshot.revision + 1, hasMore: false, change }
     notify()
   }
-  const stop = meter.subscribe(() => {})
+  return { meter, publish, stop: meter.subscribe(() => {}) }
+}
+
+test('request meter uses the same millisecond boundaries and output counts as DSH', { skip }, async () => {
+  const { projection, llm: { AssistantStreamAccumulator } } = await hostContract()
+  const { meter, publish, stop } = feed()
   try {
     for (const [type, first, total, tokens] of [
       ['text-delta', 849, 951, 10],
@@ -102,3 +109,95 @@ test('request meter uses the same millisecond boundaries and output counts as DS
     }
   } finally { stop() }
 })
+
+// Host totals include the step's earliest output, even from a failed attempt.
+// The speed policy must not mistake those totals for one uninterrupted decode.
+for (const scenario of ['mixed stream', 'retry', 'interruption']) {
+  test(`DSH ${scenario}: preserve raw measurements and speed policy across settlement and replay`, { skip }, async t => {
+    const { projection, llm } = await hostContract()
+    const { meter, publish, stop } = feed()
+    t.after(stop)
+    const retried = scenario === 'retry'
+    const interrupted = scenario === 'interruption'
+    const source = { provider: 'fixture-provider', model: 'fixture-model' }
+    const start = Date.now() - 60000
+    const entries = []
+    function commit(type, offset, data = {}, attemptId) {
+      const event = { type, seq: entries.length + 1, time: start + offset, data: { turn: 1, step: 1, ...data } }
+      const entry = { type: 'event', event }
+      entries.push(entry)
+      publish([...entries], attemptId
+        ? { kind: 'settle-assistant', attemptId, entry }
+        : { kind: 'append', entries: [entry] })
+    }
+    function stream(attemptId, chunks) {
+      const acc = new llm.AssistantStreamAccumulator()
+      const live = chunks.map(([offset, chunk]) => {
+        const timed = acc.push({ time: start + offset, chunk })
+        return { type: 'transient', event: { type: 'assistant/live-chunk', time: timed.time,
+          data: { turn: 1, step: 1, attemptId, chunk: timed.chunk } } }
+      })
+      publish([...entries, ...live], { kind: 'append', entries: live })
+      return acc.snapshot()
+    }
+    commit('step/start', 0)
+    if (retried) {
+      const failure = { code: 'TIMEOUT', status: 504, message: 'private-test-detail' }
+      const partial = stream('failed', [
+        [800, { type: 'text-delta', index: 0, text: 'partial' }],
+        [1499, { type: 'finish', reason: { kind: 'error', failure } }],
+      ])
+      commit('assistant/attempt', 1500, { stream: partial }, 'failed')
+      assert.equal(meter.getSnapshot().history.length, 0)
+      const retry = { retryId: 'retry-1', retry: 1 }
+      commit('llm/retry', 1501, { ...retry, provider: source.provider, mode: 'normal', policyKey: 'fixture',
+        maxRetries: 2, delayMs: 500, failure })
+      commit('llm/retry-started', 2001, retry)
+    }
+    const first = retried ? 3000 : 800
+    const end = first + 2000
+    const records = stream('final', [
+      [first - 7, { type: 'reasoning-delta', index: 0, text: '' }],
+      [first, { type: 'reasoning-delta', index: 0, text: 'think' }],
+      [first + 500, { type: 'text-delta', index: 1, text: 'answer' }],
+      [first + 1000, { type: 'text-delta', index: 1, text: '.' }],
+      [first + 1500, { type: 'tool-call-delta', index: 2, id: 'call', name: 'lookup', argumentsDelta: '{' }],
+      [end - 20, { type: 'tool-call-delta', index: 2, id: 'call', argumentsDelta: '}' }],
+      [end - 10, { type: 'usage', usage: { inputTokens: 5, outputTokens: 200 } }],
+    ])
+    assert.equal(meter.getSnapshot().firstMs, 800)
+    const assembled = llm.assembleAssistantStream(records)
+    const content = interrupted ? assembled.interruptedBlocks() : assembled.blocks()
+    const message = llm.createAssistantMessage({ source, content })
+    commit('assistant/message', end, { stream: records, usage: assembled.usage, message,
+      ...(interrupted ? { interrupted: true } : {}) }, 'final')
+    const host = entries.reduce((state, entry) => projection.apply(state, entry.event), projection.init())
+    assert.equal(host.ttftMs, 800)
+    assert.equal(host.llmMs, end)
+    assert.equal(host.decodeTokens, 200)
+    const check = reading => {
+      const { history, stats } = reading.getSnapshot()
+      assert.equal(history.length, 1)
+      const [row] = history
+      assert.equal(stats.medianMs, host.ttftMs)
+      assert.equal(row.firstMs, host.ttftMs)
+      assert.equal(row.totalMs, host.llmMs)
+      assert.equal(row.totalMs - row.firstMs, host.decodeMs)
+      assert.equal(row.tokens, host.decodeTokens)
+      assert.equal(row.outcome, interrupted ? 'interrupted' : 'success')
+      assert.equal(row.retries, retried ? 1 : 0)
+      assert.equal(row.speed.kind, interrupted || retried ? 'unavailable' : 'valid')
+      assert.equal(row.speed.reason, interrupted ? 'incomplete' : retried ? 'retry' : null)
+      assert.equal(row.speed.rate, interrupted || retried ? null : 100)
+      assert.ok(!JSON.stringify(row).includes('private-test-detail'))
+    }
+    check(meter)
+    commit('step/end', end + 1)
+    publish(entries, { kind: 'replace', entries })
+    check(meter)
+    // Cold replay must not inherit live-only evidence from the previous binding.
+    const cold = readingFor({ getSnapshot: () => ({ entries, revision: 1 }), subscribe: () => () => {} })
+    t.after(cold.subscribe(() => {}))
+    check(cold)
+  })
+}

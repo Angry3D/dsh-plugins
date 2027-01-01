@@ -84,3 +84,50 @@ test('attempts do not carry partial usage into a resent message or count retries
   const interrupted = event('assistant/message', 3500, { ...message.event.data, interrupted: true })
   assert.equal(m.replace([begin, interrupted, end, finish('aborted')]).history[0].outcome, 'interrupted')
 })
+
+function call({ turn = 1, start = 0, first = 800, span = 1000, spread = span, tokens = 80,
+  provider = 'p', model = 'm', interrupted = false, stream } = {}) {
+  return [event('step/start', start, { turn }), event('assistant/message', start + first + span, {
+    turn, message: { source: { provider, model } }, interrupted, usage: { outputTokens: tokens },
+    stream: stream ?? [{ type: 'text-chunks', time0: base + start + first, texts: ['a', 'b'], dt: [spread] }],
+  })]
+}
+
+test('quality uses raw milliseconds and the spread of non-empty output, never the number of chunks as tokens', t => {
+  const m = meter(t)
+  for (const [params, kind, reason] of [
+    [{ span: 49, tokens: 1 }, 'unavailable', 'short'],
+    [{ span: 50, tokens: 2 }, 'uncertain', 'short'],
+    [{ span: 249, tokens: 10 }, 'uncertain', 'short'],
+    [{ span: 250, tokens: 10 }, 'valid', null],
+    [{ span: 100, tokens: 999 }, 'unavailable', 'invalid'],
+    [{ spread: 0 }, 'unavailable', 'burst'],
+    [{ spread: 50 }, 'unavailable', 'burst'],
+    [{ spread: 200 }, 'uncertain', 'burst'],
+    [{ spread: 1100 }, 'unavailable', 'invalid'],
+    [{ span: 0 }, 'unavailable', 'invalid'],
+    [{ tokens: 0 }, 'unavailable', 'noUsage'],
+    [{ stream: [] }, 'unavailable', 'noFirst'],
+    [{ stream: [{ type: 'text-chunks', time0: base + 800, texts: ['a', ''], dt: [900] }] }, 'unavailable', 'burst'],
+    [{ span: 300, first: 700, tokens: 1200 }, 'uncertain', 'unusual'],
+  ]) {
+    const [row] = m.replace(call(params)).history
+    assert.equal(row.speed.kind, kind, JSON.stringify(params))
+    assert.equal(row.speed.reason, reason)
+    if (kind === 'unavailable') assert.equal(row.speed.rate, null)
+    else assert.equal(row.speed.rate, row.tokens / ((row.totalMs - row.firstMs) / 1000))
+  }
+})
+
+test('success append before transient retirement counts only durable deltas and final usage', t => {
+  const m = meter(t)
+  const [start, message] = call({ spread: 0 })
+  const live = event('assistant/live-chunk', 1600, { attemptId: 'a', chunk: { type: 'text-delta', text: 'late' } })
+  live.type = 'transient'
+  m.append(start, live)
+  const [row] = m.append(message, end).history
+  assert.equal(row.firstMs, 800)
+  assert.equal(row.speed.reason, 'burst')
+  assert.deepEqual(m.replace([start, message, end]).history[0], row)
+  assert.equal(m.replace(call()).history[0].speed.kind, 'valid', 'same timing, changed evidence')
+})

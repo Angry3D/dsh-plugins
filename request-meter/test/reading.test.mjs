@@ -163,7 +163,7 @@ function settlement(turn, step, startAt, firstAt, totalMs, usage) {
     message: { content: [] },
     stream: [
       { type: 'chunk', time: startAt + firstAt, chunk: { type: 'block-start', index: 0, blockType: 'text' } },
-      { type: 'text-chunks', time0: startAt + firstAt, index: 0, dt: [0], texts: ['x'] },
+      { type: 'text-chunks', time0: startAt + firstAt, index: 0, dt: [totalMs - firstAt], texts: ['x', 'y'] },
     ],
     ...(usage === undefined ? {} : { usage }),
   })
@@ -668,7 +668,7 @@ assert.deepEqual(rowCells(render(speedView)).map(cells => cells.slice(1)), [
   ['1.2s', '1.3s', '450'],
   ['0.9s', '0.9s', '—'],
   ['0.9s', '1.0s', '—'],
-  ['0.9s', '1.0s', '9990'],
+  ['0.9s', '1.0s', '—'],
   ['0.8s', '3.4s', '—'],
   ['3.4s', '3.4s', '—'],
   // No first chunk at all: the column keeps its shape and shows a dash.
@@ -689,7 +689,7 @@ assert.deepEqual(rowCells(render({
 assert.ok(rowCells(render(speedView)).every(cells => cells.every(cell => !/tps/i.test(cell))),
   'cells carry bare numbers; the heading carries the unit')
 // The dash is quiet, not alarming: it is a missing measurement, not a failure.
-assert.equal(speedRows.filter(row => collect(row, node => node.props?.className?.split(' ').includes('request-meter__unmeasured')).length === 1).length, 5)
+assert.equal(speedRows.filter(row => collect(row, node => node.props?.className?.split(' ').includes('request-meter__unmeasured')).length === 1).length, 6)
 assert.equal(collect(speedRows[0], node => node.props?.className?.split(' ').includes('request-meter__unmeasured')).length, 0)
 
 // The row still in flight has no count yet, so it carries no speed segment at
@@ -736,8 +736,8 @@ counted.append(entry('assistant/live-chunk', countedBase + 10800, {
 }, 'transient'))
 counted.settle(settlement(1, 2, countedBase + 10000, 800, 3400, { outputTokens: 104 }), 'a2')
 assert.equal(countedView.history[0].tokens, 104, 'the message event repeats the count')
-assert.deepEqual(rowCells(render(countedView)).map(row => row[3]), ['40', '80'],
-  'each remembered request keeps its own rate, newest first')
+assert.deepEqual(rowCells(render(countedView)).map(row => row[3]), ['40', '—'],
+  'closing without a message retains live counts but cannot certify a speed')
 
 // ---- taking over a request already in flight ------------------------------
 // A window replayed mid-request carries old timestamps; the reading must not
@@ -765,15 +765,16 @@ assert.ok(takeView.totalMs >= takeView.firstMs, 'total must not undercut the fir
 
 // A reconnect baseline still reports a first token from the durable compact
 // stream when no live frame was ever observed.
+const replayNow = Date.now()
 const replayed = makeSource([
-  entry('step/start', Date.now() - 3000, { turn: 9, step: 1 }),
-  entry('assistant/message', Date.now() - 1000, {
+  entry('step/start', replayNow - 3000, { turn: 9, step: 1 }),
+  entry('assistant/message', replayNow - 1000, {
     turn: 9,
     step: 1,
     message: { content: [] },
     stream: [
-      { type: 'chunk', time: Date.now() - 2800, chunk: { type: 'block-start', index: 0, blockType: 'text' } },
-      { type: 'text-chunks', time0: Date.now() - 2300, index: 0, dt: [0], texts: ['你', '好'] },
+      { type: 'chunk', time: replayNow - 2800, chunk: { type: 'block-start', index: 0, blockType: 'text' } },
+      { type: 'text-chunks', time0: replayNow - 2300, index: 0, dt: [0], texts: ['你', '好'] },
     ],
   }),
 ])
@@ -825,8 +826,8 @@ function openSession(source, id) {
 // halved the first rate, erased the second and bypassed the TPS cap on the third.
 {
   const cases = [
-    [849, 951, 10, '98'],
-    [851, 949, 10, '102'],
+    [849, 951, 10, '≈98'],
+    [851, 949, 10, '≈102'],
     [849, 851, 30, '—'],
   ]
   for (const [first, total, tokens, expected] of cases) {
@@ -835,6 +836,8 @@ function openSession(source, id) {
     const session = openSession(source, `precision-${first}-${total}`)
     try {
       const [begin, message] = requestEvents(1, 1, start, total, first, tokens)
+      message.event.data.stream[1].texts.push('y')
+      message.event.data.stream[1].dt = [total - first]
       source.append(begin)
       source.append(entry('assistant/live-chunk', start + first, {
         turn: 1, step: 1, attemptId: 'a1', chunk: { type: 'text-delta', text: 'x', index: 0 },
@@ -1114,10 +1117,10 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
   const session = openSession(source, 'session-attempt-history')
   try {
     const expected = [{ firstMs: 800, totalMs: 5000, tokens: 200, at: t + 5000,
-      retries: 3, outcome: 'success', errorKind: null }]
+      retries: 3, outcome: 'success', errorKind: null, speed: { kind: 'unavailable', reason: 'retry', rate: null } }]
     assert.deepEqual(session.view().history, expected, 'failed-attempt output survives a history replay')
     assert.deepEqual(session.view().stats, { count: 1, medianMs: 800 }, 'attempts are not extra requests')
-    assert.deepEqual(rowCells(render(session.view()))[0].slice(1), ['0.8s', '5.0s', '48'])
+    assert.deepEqual(rowCells(render(session.view()))[0].slice(1), ['0.8s', '5.0s', '—'])
     source.replace(entries)
     assert.deepEqual(session.view().history, expected, 'rebaseline keeps the original first chunk')
     assert.deepEqual(session.view().stats, { count: 1, medianMs: 800 })
