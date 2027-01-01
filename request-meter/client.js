@@ -623,6 +623,7 @@ window.__ModuleLoader__.load({
         && left.phase === right.phase
         && left.firstMs === right.firstMs
         && left.totalMs === right.totalMs
+        && left.waitMs === right.waitMs
         && left.stats === right.stats
         && left.history === right.history
     }
@@ -650,6 +651,7 @@ window.__ModuleLoader__.load({
       if (!row || row.turn !== turn || row.outcome !== 'unknown') return row
       const closed = row.end === null ? closeStep(row, event.time, 'unknown') : row
       if (reason?.kind === 'aborted') return { ...closed, outcome: 'cancelled' }
+      if (reason?.kind === 'interrupted' || reason?.kind === 'forked') return { ...closed, outcome: 'interrupted' }
       if (reason?.kind === 'error') return { ...closed, outcome: 'failed', errorKind: failureKind(reason.error) }
       return closed
     }
@@ -682,6 +684,9 @@ window.__ModuleLoader__.load({
         return { ...row, first, retry }
       }
       switch (event.type) {
+        case 'session/end-seed':
+        case 'turn/start':
+          return null
         case 'step/start':
           return {
             turn: event.data.turn,
@@ -720,7 +725,7 @@ window.__ModuleLoader__.load({
             timing,
             // A prior non-message attempt followed by this message is a resend,
             // even when a retry policy didn't publish its own retry events.
-            retries: Math.max(row.retries, row.attempts),
+            retries: Math.max(row.retries + (row.pendingRetry ? 1 : 0), row.attempts),
             provider: typeof source?.provider === 'string' ? source.provider : null,
             model: typeof source?.model === 'string' ? source.model : null,
             tokens,
@@ -734,7 +739,7 @@ window.__ModuleLoader__.load({
           return {
             ...row, tokens: null,
             retry: row.retry ?? { since: event.time },
-            retries: row.retries + 1,
+            pendingRetry: true,
           }
         }
         case 'llm/retry-started':
@@ -742,7 +747,8 @@ window.__ModuleLoader__.load({
           // made the state last only the backoff (median 0.5s) while the retried
           // request was still in flight for up to a minute; it now clears when the
           // retried attempt produces a token.
-          return row
+          if (!row?.pendingRetry || row.end !== null || row.turn !== event.data.turn || row.step !== event.data.step) return row
+          return { ...row, pendingRetry: false, retries: row.retries + 1 }
         case 'step/end': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
@@ -752,6 +758,43 @@ window.__ModuleLoader__.load({
           return closeTurn(row, event)
         default:
           return row
+      }
+    }
+
+    // Activity is independent of the last message: dispatch happens *after*
+    // assistant/message, while a standalone compaction has no step at all.
+    const noActivity = { turn: null, turnAt: null, step: null, tools: null, compact: null }
+    function activityAfter(active, event) {
+      const { data, type, time } = event
+      switch (type) {
+        case 'session/end-seed': return noActivity
+        case 'turn/start': return { ...noActivity, turn: data.turn, turnAt: time }
+        case 'turn/end': return active.turn === data.turn ? noActivity : active
+        case 'step/start':
+          return { ...noActivity, turn: data.turn, step: data.step,
+            turnAt: active.turn === data.turn ? active.turnAt : null }
+        case 'step/end':
+          if (active.turn !== data.turn || active.step !== data.step) return active
+          return { ...active, step: null, tools: null }
+        case 'tool/call':
+        case 'tool/result': {
+          if (active.turn !== data.turn || active.step !== data.step || active.step === null) return active
+          const opening = type === 'tool/call'
+          const id = opening ? data.callId : data.message?.source?.callId
+          if (!id || Boolean(active.tools?.ids.has(id)) === opening) return active
+          const ids = new Set(active.tools?.ids)
+          if (opening) ids.add(id)
+          else ids.delete(id)
+          const since = active.tools ? active.tools.since : time
+          return { ...active, tools: ids.size ? { ids, since } : null }
+        }
+        case 'compaction/start':
+          if (!data.compactionId || data.turn !== active.turn) return active
+          return { ...active, compact: { id: data.compactionId, since: time } }
+        case 'compaction/end':
+          if (!active.compact || active.compact.id !== data.compactionId || active.turn !== data.turn) return active
+          return { ...active, compact: null }
+        default: return active
       }
     }
 
@@ -781,6 +824,7 @@ window.__ModuleLoader__.load({
       let ledger
       let lastRevision
       let cancelFeed = null
+      let cancelStatus = null
       let ticker = null
       let hideTimer = null
 
@@ -796,8 +840,11 @@ window.__ModuleLoader__.load({
         let completed = prefix?.completed ?? []
         let current = prefix?.current ?? null
         const routes = prefix?.routes ?? new Map()
+        let active = prefix?.active ?? noActivity
         for (const entry of entries) {
           if (entry.event.type === 'session/end-seed' && entry.event.data.inherited) routes.clear()
+          // A tool cannot have been dispatched before the step's message.
+          if (entry.event.type !== 'tool/call' || current?.end != null) active = activityAfter(active, entry.event)
           const wasOpen = current !== null && current.end === null
           const next = fold(current, entry)
           if (wasOpen && next !== null && next.end !== null) {
@@ -812,7 +859,7 @@ window.__ModuleLoader__.load({
           }
           current = next
         }
-        return { completed, current, routes }
+        return { completed, current, routes, active }
       }
 
       /** A replay creates fresh objects even when the visible measurements match. */
@@ -894,15 +941,25 @@ window.__ModuleLoader__.load({
        */
       function refold(windowSnapshot) {
         const entries = windowSnapshot?.entries
-        const { completed, current, routes } = foldWindow(Array.isArray(entries) ? entries : [])
-        ledger = { ...ledgerOf(completed), current, routes }
+        const { completed, current, routes, active } = foldWindow(Array.isArray(entries) ? entries : [])
+        ledger = { ...ledgerOf(completed), current, routes, active }
       }
 
       function derive() {
         // Host time: every figure in the window is stamped by the Host clock.
         const now = Date.now() - skew
-        const row = ledger === undefined ? null : ledger.current
-        if (row !== null && row.end === null) {
+        const { current: row, active, stats, history } = ledger
+        const status = binding.session?.getSnapshot?.()
+        const connected = !status?.removed && status?.openState !== 'error' && status?.openState !== 'cold'
+        const running = connected && status?.running !== false
+        const stage = (phase, since) => ({
+          visible: true, phase, firstMs: null, history, stats,
+          totalMs: Number.isFinite(since) ? Math.max(0, now - since) : null,
+        })
+        if (active.compact && connected && (active.turn === null || running)) {
+          return stage('compaction', active.compact.since)
+        }
+        if (running && row !== null && row.end === null) {
           const firstMs = row.first === null ? null : Math.max(0, row.first - row.start)
           // While retrying, the figure answers "how long has this retry been
           // waiting", so it counts from the failure rather than from the request.
@@ -913,11 +970,16 @@ window.__ModuleLoader__.load({
             phase: row.retry === null ? (firstMs === null ? 'waiting' : 'streaming') : 'retry',
             firstMs,
             totalMs: Math.max(floor, now - base),
+            waitMs: row.retry ? Math.max(0, now - row.start) : undefined,
             history: ledger.history,
             stats: ledger.stats,
           }
         }
-        if (row !== null && now < row.hideAt) {
+        if (running && active.tools) return stage('tools', active.tools.since)
+        if (running && active.turn !== null && (active.turnAt !== null || status?.running)) {
+          return stage('processing', active.turnAt)
+        }
+        if (row !== null && row.end !== null && now < row.hideAt) {
           const firstMs = row.first === null ? null : Math.max(0, row.first - row.start)
           return {
             visible: true,
@@ -928,9 +990,7 @@ window.__ModuleLoader__.load({
             stats: ledger.stats,
           }
         }
-        if (ledger.stats !== null && ledger.stats.medianMs !== null) {
-          return { visible: true, phase: 'summary', firstMs: null, totalMs: null, history: ledger.history, stats: ledger.stats }
-        }
+        if (stats) return stage(stats.medianMs === null ? 'unmeasured' : 'summary', null)
         return { visible: false, phase: 'idle', firstMs: null, totalMs: null, history: ledger.history, stats: ledger.stats }
       }
 
@@ -960,7 +1020,7 @@ window.__ModuleLoader__.load({
           return
         }
         const phase = snapshot.phase
-        if (snapshot.visible && (phase === 'waiting' || phase === 'retry' || phase === 'streaming')) {
+        if (snapshot.visible && phase !== 'done' && snapshot.totalMs !== null) {
           if (hideTimer !== null) {
             clearTimeout(hideTimer)
             hideTimer = null
@@ -992,10 +1052,10 @@ window.__ModuleLoader__.load({
         lastRevision = revision
         if (ledger && !gap && change?.kind === 'append' && Array.isArray(change.entries)) {
           // Do not read windowSnapshot.entries here: DSH materializes it lazily.
-          const { current, completed, routes } = foldWindow(change.entries, ledger)
-          if (current === ledger.current) return
+          const { current, completed, routes, active } = foldWindow(change.entries, ledger)
+          if (current === ledger.current && active === ledger.active) return
           noteClock(change.entries)
-          ledger = { ...ledgerOf(completed), current, routes }
+          ledger = { ...ledgerOf(completed), current, routes, active }
         } else {
           if (change?.kind === 'settle-assistant' && change.entry !== undefined) noteClock([change.entry])
           refold(windowSnapshot)
@@ -1021,6 +1081,7 @@ window.__ModuleLoader__.load({
           if (listeners.size === 1) {
             cancelFeed = binding.eventSource.subscribe(onFeed)
             prime()
+            cancelStatus = binding.session?.subscribe?.(() => refresh(true)) ?? null
           }
           return () => {
             listeners.delete(listener)
@@ -1029,6 +1090,8 @@ window.__ModuleLoader__.load({
                 cancelFeed()
                 cancelFeed = null
               }
+              cancelStatus?.()
+              cancelStatus = null
               clearTimers()
             }
           }
