@@ -1113,7 +1113,8 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
   const source = makeSource(entries)
   const session = openSession(source, 'session-attempt-history')
   try {
-    const expected = [{ firstMs: 800, totalMs: 5000, tokens: 200, at: t + 5000 }]
+    const expected = [{ firstMs: 800, totalMs: 5000, tokens: 200, at: t + 5000,
+      retries: 3, outcome: 'success', errorKind: null }]
     assert.deepEqual(session.view().history, expected, 'failed-attempt output survives a history replay')
     assert.deepEqual(session.view().stats, { count: 1, medianMs: 800 }, 'attempts are not extra requests')
     assert.deepEqual(rowCells(render(session.view()))[0].slice(1), ['0.8s', '5.0s', '48'])

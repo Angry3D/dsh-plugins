@@ -569,6 +569,33 @@ window.__ModuleLoader__.load({
         && left.history === right.history
     }
 
+    // Never retain failure messages, URLs or provider payloads in the reading.
+    function failureKind(failure) {
+      const code = failure?.code
+      if (['TIMEOUT', 'HTTP_408', 'HTTP_504'].includes(code)) return 'timeout'
+      if (['RATE_LIMIT', 'HTTP_429'].includes(code)) return 'rateLimit'
+      if (['AUTH', 'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL', 'HTTP_401', 'HTTP_403'].includes(code)) return 'auth'
+      if (['TRANSPORT', 'STREAM_CLOSED'].includes(code)) return 'network'
+      if (code === 'SERVER' || /^HTTP_5\d\d$/.test(code)) return 'unavailable'
+      if (Number.isInteger(failure?.status)) return failureKind({ code: `HTTP_${failure.status}` })
+      return 'unknown'
+    }
+
+    function closeStep(row, time, outcome, errorKind = null) {
+      return { ...row, end: time, hideAt: time + HOLD_MS, retry: null, outcome, errorKind }
+    }
+
+    // DSH may close the step before publishing the turn's terminal reason.
+    // Never reclassify a finished message because of a later tool/turn failure.
+    function closeTurn(row, event) {
+      const { turn, reason } = event.data
+      if (!row || row.turn !== turn || row.outcome !== 'unknown') return row
+      const closed = row.end === null ? closeStep(row, event.time, 'unknown') : row
+      if (reason?.kind === 'aborted') return { ...closed, outcome: 'cancelled' }
+      if (reason?.kind === 'error') return { ...closed, outcome: 'failed', errorKind: failureKind(reason.error) }
+      return closed
+    }
+
     /**
      * Fold one Session event into the request row.
      * @param row - current row, or null before a step started.
@@ -606,33 +633,38 @@ window.__ModuleLoader__.load({
             end: null,
             hideAt: 0,
             retry: null,
+            retries: 0,
+            attempts: 0,
+            outcome: 'unknown',
+            errorKind: null,
+            provider: null,
+            model: null,
             tokens: null,
           }
         case 'assistant/attempt': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
           const exact = streamFirstTokenTime(event.data.stream)
-          if (row.first !== null || exact === undefined) return row
           // A failed attempt's live frames retire at settlement. Keep its first
           // output from the durable stream, like the Host's statistics fold, but
-          // neither close the step nor end an ongoing retry with replayed output.
-          return { ...row, first: exact }
+          // never let its usage leak into a later attempt on the same step.
+          return { ...row, first: row.first ?? exact ?? null, attempts: row.attempts + 1, tokens: null }
         }
         case 'assistant/message': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
           const exact = streamFirstTokenTime(event.data.stream)
           const tokens = outputTokensOf(event.data.usage)
+          const source = event.data.message?.source
           return {
-            ...row,
-            first: row.first === null ? (exact === undefined ? null : exact) : row.first,
-            end: event.time,
-            // Host time, not `Date.now()`: the window is folded again after every
-            // durable event, and a folding that reads the clock would re-light a
-            // request that finished minutes ago.
-            hideAt: event.time + HOLD_MS,
-            retry: null,
-            tokens: tokens === null ? row.tokens : tokens,
+            ...closeStep(row, event.time, event.data.interrupted ? 'interrupted' : 'success'),
+            first: row.first ?? exact ?? null,
+            // A prior non-message attempt followed by this message is a resend,
+            // even when a retry policy didn't publish its own retry events.
+            retries: Math.max(row.retries, row.attempts),
+            provider: typeof source?.provider === 'string' ? source.provider : null,
+            model: typeof source?.model === 'string' ? source.model : null,
+            tokens: tokens ?? row.tokens,
           }
         }
         case 'llm/retry': {
@@ -640,8 +672,11 @@ window.__ModuleLoader__.load({
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
           // A chain of attempts is one wait, so the clock starts at the first
           // failure and keeps running through every later one.
-          if (row.retry !== null) return row
-          return { ...row, retry: { since: event.time } }
+          return {
+            ...row, tokens: null,
+            retry: row.retry ?? { since: event.time },
+            retries: row.retries + 1,
+          }
         }
         case 'llm/retry-started':
           // The retry *beginning* is not the retry *ending*. Clearing here is what
@@ -652,12 +687,10 @@ window.__ModuleLoader__.load({
         case 'step/end': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
-          return { ...row, end: event.time, hideAt: event.time + HOLD_MS, retry: null }
+          return closeStep(row, event.time, 'unknown')
         }
-        case 'turn/end': {
-          if (row === null || row.end !== null) return row
-          return { ...row, end: event.time, hideAt: event.time + HOLD_MS, retry: null }
-        }
+        case 'turn/end':
+          return closeTurn(row, event)
         default:
           return row
       }
@@ -710,6 +743,10 @@ window.__ModuleLoader__.load({
             if (completed === prefix?.completed) completed = completed.slice()
             completed.push(next)
             if (completed.length > HISTORY_LIMIT) completed.shift()
+          } else if (next !== current && next?.end != null && completed.at(-1) === current) {
+            // A trailing turn/end can refine an already closed row in place.
+            if (completed === prefix?.completed) completed = completed.slice()
+            completed[completed.length - 1] = next
           }
           current = next
         }
@@ -722,7 +759,9 @@ window.__ModuleLoader__.load({
         if (left.length !== right.length) return false
         for (let index = 0; index < left.length; index += 1) {
           const a = left[index], b = right[index]
-          if (a.start !== b.start || a.first !== b.first || a.end !== b.end || a.tokens !== b.tokens) return false
+          if (a.start !== b.start || a.first !== b.first || a.end !== b.end || a.tokens !== b.tokens ||
+              a.retries !== b.retries || a.outcome !== b.outcome || a.errorKind !== b.errorKind ||
+              a.provider !== b.provider || a.model !== b.model) return false
         }
         return true
       }
@@ -757,6 +796,9 @@ window.__ModuleLoader__.load({
             firstMs: first,
             totalMs: Math.max(0, row.end - row.start),
             tokens: row.tokens === undefined ? null : row.tokens,
+            outcome: row.outcome,
+            retries: row.retries,
+            errorKind: row.errorKind,
             // The request's own end, on the client clock: the label then reads when
             // the request actually finished rather than when it was noticed.
             at: row.end + skew,
