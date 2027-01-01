@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
     const TOOLTIP_DELAY_MS = 200
     /** How long a finished reading stays readable before the summary returns. */
     const HOLD_MS = 3000
-    /** Repaint cadence while a request is in flight. */
+    /** Refresh cadence before durations switch to whole seconds. */
     const TICK_MS = 200
     /** A first chunk at or beyond this reads amber. */
     const SLOW_MS = 10000
@@ -36,13 +36,7 @@ window.__ModuleLoader__.load({
     const LATE_MS = 20000
     /** Remembered requests, newest first. */
     const HISTORY_LIMIT = 10
-    /**
-     * Above this the quotient is not a generation speed at all: the answer
-     * reached the Client in one piece, so the decode window is a millisecond or
-     * two and the reading explodes (268000 tps was measured in practice).
-     * A real single stream decodes in the hundreds, so the ceiling sits far above
-     * anything measured today and only turns away the impossible ones.
-     */
+    // Display heuristics, not limits on what a model or provider can generate.
     const MAX_TPS = 5000
     const MIN_DECODE_MS = 50
     const SHORT_DECODE_MS = 250
@@ -121,8 +115,9 @@ window.__ModuleLoader__.load({
         total: '总',
         median: '中位首字',
         hintSummary: '最近 {count} 次请求，中位首字 {value}',
-        samples: '测到首字 {first}/{count} · 可靠测速 {valid}/{count}',
+        samples: '已结束：首字 {first}/{count} · 可靠测速 {valid}/{count}',
         panelTitle: '最近 {count} 次请求',
+        panelNoRows: '最近请求',
         panelEmpty: '还没有完成的请求',
         live: '进行中',
         // The heading names the unit once; the cells below it carry bare numbers,
@@ -184,8 +179,9 @@ window.__ModuleLoader__.load({
         total: 'total',
         median: 'median first',
         hintSummary: 'Last {count} requests, median first chunk {value}',
-        samples: 'First chunk {first}/{count} · Reliable TPS {valid}/{count}',
+        samples: 'Ended: first chunk {first}/{count} · reliable TPS {valid}/{count}',
         panelTitle: 'Last {count} requests',
+        panelNoRows: 'Recent requests',
         panelEmpty: 'No completed requests yet',
         live: 'running',
         tpsHead: 'TPS',
@@ -538,25 +534,7 @@ window.__ModuleLoader__.load({
     function outputTokensOf(usage) {
       if (usage === null || typeof usage !== 'object') return null
       const value = usage.outputTokens
-      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
-    }
-
-    /**
-     * Output speed over this request's own decode window — the span between the
-     * first output token and the end of the message, the same denominator the
-     * Host's statistics use.
-     *
-     * Null means "not measurable", never "zero": without a token count, without
-     * a window, or above {@link MAX_TPS} there is no honest number to show.
-     */
-    function tokensPerSecond(firstMs, totalMs, tokens) {
-      if (!Number.isSafeInteger(tokens) || tokens <= 0) return null
-      if (!Number.isFinite(firstMs) || firstMs < 0 || !Number.isFinite(totalMs)) return null
-      const decode = totalMs - firstMs
-      if (decode <= 0) return null
-      const rate = tokens / (decode / 1000)
-      if (!Number.isFinite(rate) || rate <= 0 || rate > MAX_TPS) return null
-      return rate
+      return Number.isSafeInteger(value) && value > 0 ? value : null
     }
 
     // Decide once per completed row, not on each render. A low-confidence
@@ -569,9 +547,11 @@ window.__ModuleLoader__.load({
       if (row.tokens === null) return unavailable('noUsage')
       const total = row.end - row.start
       const decode = row.end - row.first
-      const rate = tokensPerSecond(row.first - row.start, total, row.tokens)
-      if (rate === null || row.timing.invalid || row.timing.last > row.end) return unavailable('invalid')
+      if (!Number.isFinite(total) || !Number.isFinite(decode) || decode <= 0 || decode > total ||
+          row.timing.invalid || row.timing.last > row.end) return unavailable('invalid')
       if (decode < MIN_DECODE_MS) return unavailable('short')
+      const rate = row.tokens / (decode / 1000)
+      if (rate > MAX_TPS) return unavailable('unusual')
       const spread = row.timing.last - row.timing.first
       if (row.timing.first === null || spread < Math.max(10, decode / 10)) return unavailable('burst')
 
@@ -691,7 +671,10 @@ window.__ModuleLoader__.load({
     }
 
     function closeStep(row, time, outcome, errorKind = null) {
-      return { ...row, end: time, hideAt: time + HOLD_MS, retry: null, outcome, errorKind }
+      // An attempt alone is not a retry. Two failed attempts prove a resend
+      // even for recovery paths that never publish an llm/retry event.
+      const retries = Math.max(row.retries, row.attempts - 1)
+      return { ...row, end: time, hideAt: time + HOLD_MS, retry: null, outcome, errorKind, retries }
     }
 
     // DSH may close the step before publishing the turn's terminal reason.
@@ -748,6 +731,7 @@ window.__ModuleLoader__.load({
             retry: null,
             retries: 0,
             attempts: 0,
+            attemptFirst: null,
             outcome: 'unknown',
             errorKind: null,
             provider: null,
@@ -757,11 +741,11 @@ window.__ModuleLoader__.load({
         case 'assistant/attempt': {
           if (row === null || row.end !== null) return row
           if (event.data.turn !== row.turn || event.data.step !== row.step) return row
-          const exact = outputTiming(event.data.stream).first
           // A failed attempt's live frames retire at settlement. Keep its first
           // output from the durable stream, like the Host's statistics fold, but
           // never let its usage leak into a later attempt on the same step.
-          return { ...row, first: row.first ?? exact ?? null, attempts: row.attempts + 1, tokens: null }
+          const attemptFirst = row.attemptFirst ?? outputTiming(event.data.stream).first
+          return { ...row, first: attemptFirst, attemptFirst, attempts: row.attempts + 1, tokens: null }
         }
         case 'assistant/message': {
           if (row === null || row.end !== null) return row
@@ -771,7 +755,7 @@ window.__ModuleLoader__.load({
           const source = event.data.message?.source
           return {
             ...closeStep(row, event.time, event.data.interrupted ? 'interrupted' : 'success'),
-            first: row.attempts ? row.first ?? timing.first : timing.first,
+            first: row.attemptFirst ?? timing.first,
             timing,
             // A prior non-message attempt followed by this message is a resend,
             // even when a retry policy didn't publish its own retry events.
@@ -814,7 +798,7 @@ window.__ModuleLoader__.load({
     // Activity is independent of the last message: dispatch happens *after*
     // assistant/message, while a standalone compaction has no step at all.
     const noActivity = { turn: null, turnAt: null, step: null, tools: null, compact: null }
-    function activityAfter(active, event) {
+    function activityAfter(active, event, live, observedManual) {
       const { data, type, time } = event
       switch (type) {
         case 'session/end-seed': return noActivity
@@ -840,6 +824,9 @@ window.__ModuleLoader__.load({
         }
         case 'compaction/start':
           if (!data.compactionId || data.turn !== active.turn) return active
+          // A cold window can contain an orphaned manual start with no turn
+          // closer. Only a live start (or replay of that same ID) proves it.
+          if (data.turn === null && !live && data.compactionId !== observedManual) return active
           return { ...active, compact: { id: data.compactionId, since: time } }
         case 'compaction/end':
           if (!active.compact || active.compact.id !== data.compactionId || active.turn !== data.turn) return active
@@ -891,10 +878,13 @@ window.__ModuleLoader__.load({
         let current = prefix?.current ?? null
         const routes = prefix?.routes ?? new Map()
         let active = prefix?.active ?? noActivity
+        const observedManual = ledger?.active.turn === null ? ledger.active.compact?.id : undefined
         for (const entry of entries) {
           if (entry.event.type === 'session/end-seed' && entry.event.data.inherited) routes.clear()
           // A tool cannot have been dispatched before the step's message.
-          if (entry.event.type !== 'tool/call' || current?.end != null) active = activityAfter(active, entry.event)
+          if (entry.event.type !== 'tool/call' || current?.end != null) {
+            active = activityAfter(active, entry.event, Boolean(prefix), observedManual)
+          }
           const wasOpen = current !== null && current.end === null
           const next = fold(current, entry)
           if (wasOpen && next !== null && next.end !== null) {
@@ -1088,11 +1078,13 @@ window.__ModuleLoader__.load({
       function watchStatus() {
         const session = binding.session
         if (!session?.subscribe || !session.getSnapshot) return null
-        let previous = session.getSnapshot()
+        let { running, removed, openState } = session.getSnapshot()
         return session.subscribe(() => {
           const next = session.getSnapshot()
-          if (previous.running === next.running && previous.removed === next.removed && previous.openState === next.openState) return
-          previous = next
+          if (running === next.running && removed === next.removed && openState === next.openState) return
+          running = next.running
+          removed = next.removed
+          openState = next.openState
           refresh(true)
         })
       }
@@ -1150,6 +1142,7 @@ window.__ModuleLoader__.load({
               cancelStatus = null
               page?.removeEventListener?.('visibilitychange', onVisibility)
               clearTimers()
+              ledger = undefined
             }
           }
         },
@@ -1347,12 +1340,17 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!open || !visible) return undefined
         const update = () => {
-          if (rootRef.current !== null) setPlacement(panelPlacement())
+          if (rootRef.current === null) return
+          const next = panelPlacement()
+          setPlacement(old => old && Object.keys(next).every(key => next[key] === old[key]) ? old : next)
         }
         update()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
+        if (panelRef.current) observer?.observe(panelRef.current)
         window.addEventListener('resize', update)
         window.addEventListener('scroll', update, true)
         return () => {
+          observer?.disconnect()
           window.removeEventListener('resize', update)
           window.removeEventListener('scroll', update, true)
         }
@@ -1444,15 +1442,12 @@ window.__ModuleLoader__.load({
         onClick: (event) => { if (open) setOpen(false); else openPanel(event?.detail === 0) },
       }, dot, label)
 
-      // Only the idle summary explains itself on hover; during a request the pill
-      // already says everything, and a tooltip would chase the ticking numbers.
-      const body = summary || unmeasured
-        ? h(Tooltip, {
-          label: [medianText === null ? null : fill(t('hintSummary'), { count: stats.count, value: medianText }),
-            history.length ? sampleSummary(history, HISTORY_LIMIT, t) : null].filter(Boolean).join(' · '),
-          disabled: open,
-        }, pill)
-        : pill
+      // Retain the same button across phase changes, including mid-click.
+      const help = summary || unmeasured
+        ? [medianText === null ? null : fill(t('hintSummary'), { count: stats.count, value: medianText }),
+          history.length ? sampleSummary(history, HISTORY_LIMIT, t) : null].filter(Boolean).join(' · ')
+        : undefined
+      const body = h(Tooltip, { label: help, disabled: open || !help }, pill)
 
       const anchor = h('span', {
         key: 'anchor',
@@ -1620,6 +1615,7 @@ window.__ModuleLoader__.load({
         'data-request-meter-toggle': nextPosition,
       }, h(PositionIcon, { up: nextPosition === 'header' })))
 
+      const heading = panelRows.length ? fill(t('panelTitle'), { count: panelRows.length }) : t('panelNoRows')
       const panel = open && visible && placement !== null
         ? ReactDOM.createPortal(h('div', {
           ref: panelRef,
@@ -1627,7 +1623,7 @@ window.__ModuleLoader__.load({
           tabIndex: -1,
           className: 'request-meter__panel',
           role: 'dialog',
-          'aria-label': fill(t('panelTitle'), { count: panelRows.length }),
+          'aria-label': heading,
           style: {
             right: `${placement.right}px`, top: placement.top === null ? undefined : `${placement.top}px`,
             bottom: placement.bottom === null ? undefined : `${placement.bottom}px`,
@@ -1638,7 +1634,7 @@ window.__ModuleLoader__.load({
             // The heading names the list only. The session median lives in the
             // pill and its tooltip, where the words that explain it live too.
             h('span', { key: 'label', className: 'request-meter__titleLabel' },
-              [CLOCK, fill(t('panelTitle'), { count: panelRows.length })]),
+              [CLOCK, heading]),
             h('span', { key: 'actions', className: 'request-meter__titleActions' }, [
               // The position switch sits here, in a row the dialog already pays
               // for, so the list keeps the height a labelled control used to take.
@@ -1647,6 +1643,7 @@ window.__ModuleLoader__.load({
             ]),
           ]),
           h('div', { key: 'rule', className: 'request-meter__titleRule', 'aria-hidden': true }),
+          stage ? h('div', { key: 'stage', className: 'request-meter__stage' }, plain) : null,
           history.length ? h('div', { key: 'samples', className: 'request-meter__samples' },
             sampleSummary(history, historyShown, t)) : null,
           // Only a refused save has anything to say. Nothing is reserved for it:
@@ -1802,6 +1799,7 @@ window.__ModuleLoader__.load({
 .request-meter__hint:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; border-radius: var(--dsw-radius-sm); }
 .request-meter__unmeasured { color: var(--dsw-alias-label-tertiary); }
 .request-meter__titleRule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.request-meter__stage { margin-bottom: 7px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .request-meter__samples { color: var(--dsw-alias-label-tertiary); margin-bottom: 7px; overflow-wrap: anywhere; }
 .request-meter__time time { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; column-gap: 5px; white-space: nowrap; }
 .request-meter__status { color: var(--dsw-alias-label-secondary); }

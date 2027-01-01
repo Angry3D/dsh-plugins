@@ -100,7 +100,11 @@ test('quality uses raw milliseconds and the spread of non-empty output, never th
     [{ span: 50, tokens: 2 }, 'uncertain', 'short'],
     [{ span: 249, tokens: 10 }, 'uncertain', 'short'],
     [{ span: 250, tokens: 10 }, 'valid', null],
-    [{ span: 100, tokens: 999 }, 'unavailable', 'invalid'],
+    [{ span: 100, tokens: 999 }, 'unavailable', 'unusual'],
+    [{ span: 250, tokens: 1250 }, 'uncertain', 'unusual'],
+    [{ span: 250, tokens: 1251 }, 'unavailable', 'unusual'],
+    [{ first: -1 }, 'unavailable', 'invalid'],
+    [{ tokens: 1.5 }, 'unavailable', 'noUsage'],
     [{ spread: 0 }, 'unavailable', 'burst'],
     [{ spread: 50 }, 'unavailable', 'burst'],
     [{ spread: 200 }, 'uncertain', 'burst'],
@@ -245,6 +249,20 @@ test('lifecycle changes stop stale activity but allow manual compaction between 
   assert.equal(change({ removed: true }), 'idle')
   m.stop()
   assert.equal(signal, null)
+})
+
+test('orphaned standalone compaction is not a live clock; only a witnessed ID survives replay', t => {
+  const start = compact('start', -3600000, null)
+  const m = meter(t, [start])
+  assert.equal(m.view().phase, 'idle')
+  const live = compact('start', 100, null, 'new')
+  assert.equal(m.append(live).phase, 'compaction')
+  assert.equal(m.replace([live]).phase, 'compaction')
+  assert.equal(m.replace([start]).phase, 'idle')
+  const failed = m.replace([turn, begin, event('assistant/attempt', 100), compact('start', 110),
+    compact('end', 300), event('assistant/attempt', 400), end, finish('error', { code: 'TIMEOUT' })])
+  assert.equal(failed.history[0].retries, 1)
+  assert.equal(failed.history[0].outcome, 'failed')
 })
 
 test('unmeasured history stays reachable and retry count ignores cancelled backoffs', t => {

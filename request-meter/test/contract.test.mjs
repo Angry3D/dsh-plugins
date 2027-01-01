@@ -112,21 +112,24 @@ test('request meter uses the same millisecond boundaries and output counts as DS
 
 // Host totals include the step's earliest output, even from a failed attempt.
 // The speed policy must not mistake those totals for one uninterrupted decode.
-for (const scenario of ['mixed stream', 'retry', 'interruption']) {
+for (const scenario of ['mixed stream', 'retry', 'retry after empty attempt', 'interruption']) {
   test(`DSH ${scenario}: preserve raw measurements and speed policy across settlement and replay`, { skip }, async t => {
     const { projection, llm } = await hostContract()
     const { meter, publish, stop } = feed()
     t.after(stop)
-    const retried = scenario === 'retry'
+    const missedFirst = scenario === 'retry after empty attempt'
+    const retried = scenario === 'retry' || missedFirst
     const interrupted = scenario === 'interruption'
     const source = { provider: 'fixture-provider', model: 'fixture-model' }
     const start = Date.now() - 60000
     const entries = []
+    let visible = []
     function commit(type, offset, data = {}, attemptId) {
       const event = { type, seq: entries.length + 1, time: start + offset, data: { turn: 1, step: 1, ...data } }
       const entry = { type: 'event', event }
       entries.push(entry)
-      publish([...entries], attemptId
+      visible = attemptId ? [...entries] : [...visible, entry]
+      publish(visible, attemptId
         ? { kind: 'settle-assistant', attemptId, entry }
         : { kind: 'append', entries: [entry] })
     }
@@ -137,14 +140,18 @@ for (const scenario of ['mixed stream', 'retry', 'interruption']) {
         return { type: 'transient', event: { type: 'assistant/live-chunk', time: timed.time,
           data: { turn: 1, step: 1, attemptId, chunk: timed.chunk } } }
       })
-      publish([...entries, ...live], { kind: 'append', entries: live })
+      // Simulate a client that joins after the first non-empty output.
+      for (const entry of missedFirst && attemptId === 'final' ? live.slice(2) : live) {
+        visible = [...visible, entry]
+        publish(visible, { kind: 'append', entries: [entry] })
+      }
       return acc.snapshot()
     }
     commit('step/start', 0)
     if (retried) {
       const failure = { code: 'TIMEOUT', status: 504, message: 'private-test-detail' }
       const partial = stream('failed', [
-        [800, { type: 'text-delta', index: 0, text: 'partial' }],
+        [800, { type: 'text-delta', index: 0, text: missedFirst ? '' : 'partial' }],
         [1499, { type: 'finish', reason: { kind: 'error', failure } }],
       ])
       commit('assistant/attempt', 1500, { stream: partial }, 'failed')
@@ -165,14 +172,16 @@ for (const scenario of ['mixed stream', 'retry', 'interruption']) {
       [end - 20, { type: 'tool-call-delta', index: 2, id: 'call', argumentsDelta: '}' }],
       [end - 10, { type: 'usage', usage: { inputTokens: 5, outputTokens: 200 } }],
     ])
-    assert.equal(meter.getSnapshot().firstMs, 800)
+    assert.equal(meter.getSnapshot().firstMs, missedFirst ? first + 500 : 800)
     const assembled = llm.assembleAssistantStream(records)
     const content = interrupted ? assembled.interruptedBlocks() : assembled.blocks()
     const message = llm.createAssistantMessage({ source, content })
+    // Successful messages are appended while the transient frames still exist.
+    // Interrupted attempts instead supply a durable entry during settlement.
     commit('assistant/message', end, { stream: records, usage: assembled.usage, message,
-      ...(interrupted ? { interrupted: true } : {}) }, 'final')
+      ...(interrupted ? { interrupted: true } : {}) }, interrupted ? 'final' : undefined)
     const host = entries.reduce((state, entry) => projection.apply(state, entry.event), projection.init())
-    assert.equal(host.ttftMs, 800)
+    assert.equal(host.ttftMs, missedFirst ? first : 800)
     assert.equal(host.llmMs, end)
     assert.equal(host.decodeTokens, 200)
     const check = reading => {
@@ -193,6 +202,12 @@ for (const scenario of ['mixed stream', 'retry', 'interruption']) {
     }
     check(meter)
     commit('step/end', end + 1)
+    if (!interrupted) {
+      const before = meter.getSnapshot().history
+      publish(entries, { kind: 'settle-assistant', attemptId: 'final' })
+      assert.equal(meter.getSnapshot().history, before, 'retiring transient frames cannot change a closed measurement')
+      check(meter)
+    }
     publish(entries, { kind: 'replace', entries })
     check(meter)
     // Cold replay must not inherit live-only evidence from the previous binding.

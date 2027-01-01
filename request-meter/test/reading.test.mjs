@@ -431,6 +431,8 @@ const tooltipOf = (value) => {
 }
 assert.equal(tooltipOf(summaryReading), '最近 4 次请求，中位首字 1.1秒')
 assert.equal(tooltipOf({ visible: true, phase: 'waiting', firstMs: null, totalMs: 1400, history: [], stats: null }), undefined)
+assert.equal(render(summaryReading).kids[1].kids[0].type, waitingAt(1400).kids[1].kids[0].type,
+  'the pill wrapper stays mounted when a request starts')
 
 // ---- the dialog -----------------------------------------------------------
 
@@ -438,7 +440,7 @@ const dialog = render(summaryReading)
 const panel = panelOf(dialog)
 assert.ok(panel !== undefined, 'the dialog renders while open')
 const panelText = texts(panel)
-assert.ok(panelText.includes('最近 0 次请求'))
+assert.ok(panelText.includes('最近请求'))
 assert.ok(panelText.includes('还没有完成的请求'))
 assert.ok(!panelText.includes('会话合计'), 'the totals section is gone')
 assert.ok(!panelText.includes('中位首字'), 'the heading carries no bare figure')
@@ -1238,7 +1240,7 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
     assert.equal(view.stats.count, 10, 'the summary covers exactly the rows on screen')
     assert.equal(view.stats.medianMs, 22500, 'the older fast requests are outside the sample')
     assert.equal(copy(view), '中位首字 23秒')
-    assert.match(tooltipOf(view), /^最近 10 次请求，中位首字 23秒 · 测到首字 10\/10 · 可靠测速 \d+\/10$/)
+    assert.equal(tooltipOf(view), '最近 10 次请求，中位首字 23秒 · 已结束：首字 10/10 · 可靠测速 0/10')
 
     // Loading earlier history cannot move it: a full window already is the sample.
     for (let index = 0; index < 5; index += 1) {
@@ -1333,6 +1335,10 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
       assert.equal(pillOf(noStart).props['aria-label'], dict[phase])
       const active = render({ ...base, phase, totalMs: 22200 }, dict)
       assert.ok(pillOf(active).props['aria-label'].includes(`22${dict.unitSecond}`))
+      assert.ok(textOf(panelOf(active)).includes(pillOf(active).props['aria-label']), 'full stage duration survives a narrow pill')
+      const noRows = render({ ...base, phase, history: [], stats: null }, dict)
+      assert.equal(panelOf(noRows).props['aria-label'], dict.panelNoRows)
+      assert.ok(textOf(panelOf(noRows)).includes(dict[phase]))
       assert.equal(dotOf(active), IDLE, 'tools and compaction are not latency samples')
       assert.equal(rowCells(active).length, 10)
       assert.equal(samplesOf(active), counts(10, 10, 10), 'non-model stages never displace historical rows')
