@@ -875,8 +875,8 @@ window.__ModuleLoader__.load({
       let lastRevision
       let cancelFeed = null
       let cancelStatus = null
-      let ticker = null
-      let hideTimer = null
+      let timer = null
+      const page = typeof document === 'undefined' ? null : document
 
       function noteClock(entries) {
         for (const entry of entries) {
@@ -1054,42 +1054,47 @@ window.__ModuleLoader__.load({
       }
 
       function clearTimers() {
-        if (ticker !== null) {
-          clearInterval(ticker)
-          ticker = null
-        }
-        if (hideTimer !== null) {
-          clearTimeout(hideTimer)
-          hideTimer = null
-        }
+        if (timer !== null) clearTimeout(timer)
+        timer = null
       }
 
       function armTimers() {
-        if (listeners.size === 0) {
-          clearTimers()
-          return
-        }
-        const phase = snapshot.phase
-        if (snapshot.visible && phase !== 'done' && snapshot.totalMs !== null) {
-          if (hideTimer !== null) {
-            clearTimeout(hideTimer)
-            hideTimer = null
+        clearTimers()
+        const { visible, phase, totalMs, firstMs, waitMs } = snapshot
+        if (!listeners.size || !visible || page?.hidden || totalMs === null) return
+        // Long durations round to whole seconds. Wake for the next rounding
+        // boundary, plus any earlier colour change on the unrounded clock.
+        let delay
+        if (phase === 'done') delay = ledger.current.hideAt - (Date.now() - skew)
+        else {
+          delay = totalMs < SLOW_MS ? TICK_MS : (Math.floor((totalMs + 500) / 1000) + 1) * 1000 - 500 - totalMs
+          if (firstMs === null && (phase === 'waiting' || phase === 'retry')) {
+            const elapsed = waitMs ?? totalMs
+            if (elapsed < SLOW_MS) delay = Math.min(delay, SLOW_MS - elapsed)
+            else if (elapsed < LATE_MS) delay = Math.min(delay, LATE_MS - elapsed)
           }
-          if (ticker === null) ticker = setInterval(() => { refresh(true) }, TICK_MS)
-          return
         }
-        if (ticker !== null) {
-          clearInterval(ticker)
-          ticker = null
-        }
-        if (phase === 'done' && hideTimer === null) {
-          const row = ledger === undefined ? null : ledger.current
-          const wait = row === null ? HOLD_MS : Math.max(0, row.hideAt - (Date.now() - skew)) + 20
-          hideTimer = setTimeout(() => {
-            hideTimer = null
-            refresh(true)
-          }, wait)
-        }
+        timer = setTimeout(() => {
+          timer = null
+          refresh(true)
+        }, Math.max(1, Math.min(delay, 2147483647)))
+      }
+
+      function onVisibility() {
+        if (page.hidden) clearTimers()
+        else refresh(true)
+      }
+
+      function watchStatus() {
+        const session = binding.session
+        if (!session?.subscribe || !session.getSnapshot) return null
+        let previous = session.getSnapshot()
+        return session.subscribe(() => {
+          const next = session.getSnapshot()
+          if (previous.running === next.running && previous.removed === next.removed && previous.openState === next.openState) return
+          previous = next
+          refresh(true)
+        })
       }
 
       function onFeed() {
@@ -1131,10 +1136,11 @@ window.__ModuleLoader__.load({
           if (listeners.size === 1) {
             cancelFeed = binding.eventSource.subscribe(onFeed)
             prime()
-            cancelStatus = binding.session?.subscribe?.(() => refresh(true)) ?? null
+            cancelStatus = watchStatus()
+            page?.addEventListener?.('visibilitychange', onVisibility)
           }
           return () => {
-            listeners.delete(listener)
+            if (!listeners.delete(listener)) return
             if (listeners.size === 0) {
               if (cancelFeed !== null) {
                 cancelFeed()
@@ -1142,6 +1148,7 @@ window.__ModuleLoader__.load({
               }
               cancelStatus?.()
               cancelStatus = null
+              page?.removeEventListener?.('visibilitychange', onVisibility)
               clearTimers()
             }
           }

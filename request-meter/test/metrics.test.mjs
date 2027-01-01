@@ -263,3 +263,58 @@ test('unmeasured history stays reachable and retry count ignores cancelled backo
   assert.equal(success.outcome, 'success')
   assert.equal(success.speed.reason, 'retry')
 })
+
+test('one timer tracks rounding and latency boundaries, pauses when hidden and disappears at idle', t => {
+  let now = base, timer = null, visibility
+  const clock = {
+    Date: class extends Date { static now() { return now } },
+    setTimeout(fn, delay) {
+      assert.equal(timer, null)
+      timer = { fn, at: now + delay }
+      return timer
+    },
+    clearTimeout(handle) { assert.equal(handle, timer); timer = null },
+    document: {
+      hidden: false,
+      addEventListener(type, fn) { assert.equal(type, 'visibilitychange'); visibility = fn },
+      removeEventListener(type, fn) { assert.equal(visibility, fn); visibility = null },
+    },
+  }
+  function advance(ms) {
+    const to = base + ms
+    while (timer && timer.at <= to) {
+      const ready = timer
+      assert.ok(ready.at > now)
+      now = ready.at
+      timer = null
+      ready.fn()
+    }
+    now = to
+  }
+  const m = meter(t, [begin], clock)
+  advance(10000)
+  assert.equal(m.view().totalMs, 10000)
+  advance(10500)
+  assert.equal(m.view().totalMs, 10500)
+  advance(20000)
+  assert.equal(m.view().totalMs, 20000)
+  advance(60000)
+  assert.ok(m.notices() <= 102, `too many refreshes: ${m.notices()}`)
+  clock.document.hidden = true
+  visibility()
+  assert.equal(timer, null)
+  advance(90000)
+  clock.document.hidden = false
+  visibility()
+  assert.equal(m.view().totalMs, 90000)
+  m.append(event('step/end', 90000))
+  assert.equal(m.view().phase, 'done')
+  advance(93001)
+  assert.equal(m.view().phase, 'unmeasured')
+  assert.equal(timer, null)
+  m.append(event('step/start', 94000, { step: 2 }))
+  assert.ok(timer)
+  m.stop()
+  assert.equal(timer, null)
+  assert.equal(visibility, null)
+})
