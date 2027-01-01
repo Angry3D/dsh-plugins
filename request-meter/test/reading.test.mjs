@@ -402,9 +402,9 @@ assert.equal(labelParts(waitingAt(1400))[1].color, QUIET)
 assert.equal(labelParts(waitingAt(12000))[1].color, AMBER)
 assert.equal(labelParts(waitingAt(25000))[1].color, RED)
 
-// A retry reads amber end to end, dot included.
+// The retry label stays amber, but the dot still means first-chunk latency.
 const retryReading = render({ visible: true, phase: 'retry', firstMs: null, totalMs: 5200, history: [], stats: null })
-assert.equal(dotOf(retryReading), AMBER)
+assert.equal(dotOf(retryReading), GREEN)
 assert.equal(labelParts(retryReading)[1].color, AMBER)
 
 /** Colour of the first-chunk figure, part 1 of a two-figure reading. */
@@ -625,7 +625,7 @@ try {
 // riding inside every reading.
 const headView = {
   visible: true, phase: 'summary', firstMs: null, totalMs: null, stats: null,
-  history: [{ firstMs: 800, totalMs: 3400, tokens: 200, at: Date.now() }],
+  history: [speedRow(800, 3400, 200)],
 }
 assert.deepEqual(collect(panelOf(render(headView)), node => node.props?.className === 'request-meter__head')
   .map(head => texts(head)), [['', '', '首字', '总', 'TPS']])
@@ -639,10 +639,15 @@ assert.deepEqual(cellClasses(render(headView)), [
 
 // ---- output speed ---------------------------------------------------------
 // The rate uses the unrounded durations: 208 tokens over (3.4s - 0.8s) = 80 tps.
-// A short window can even have two identical displayed endpoints. It is never
-// dropped silently: an unmeasurable request keeps the slot and says so with a
-// dash, and only a quotient too large to be a generation speed loses the number.
-const speedRow = (firstMs, totalMs, tokens) => ({ firstMs, totalMs, tokens, at: Date.now() })
+// Drive the same confidence classification as real rows, including short
+// distributed streams. The panel never recalculates TPS from rounded cells.
+function speedRow(firstMs, totalMs, tokens) {
+  const start = Date.now() - totalMs
+  const message = settlement(1, 1, start, firstMs, totalMs, { outputTokens: tokens })
+  if (firstMs === null) message.event.data.stream = []
+  const session = openSession(makeSource([entry('step/start', start, { turn: 1, step: 1 }), message]), 'speed')
+  try { return session.view().history[0] } finally { session.stop() }
+}
 const speedView = {
   visible: true,
   phase: 'summary',
@@ -665,7 +670,7 @@ const speedRows = collect(panelOf(render(speedView)), node => node.props?.classN
 assert.deepEqual(rowCells(render(speedView)).map(cells => cells.slice(1)), [
   ['0.8s', '3.4s', '80'],
   ['1.0s', '3.0s', '4.0'],
-  ['1.2s', '1.3s', '450'],
+  ['1.2s', '1.3s', '≈450'],
   ['0.9s', '0.9s', '—'],
   ['0.9s', '1.0s', '—'],
   ['0.9s', '1.0s', '—'],
@@ -1233,7 +1238,7 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
     assert.equal(view.stats.count, 10, 'the summary covers exactly the rows on screen')
     assert.equal(view.stats.medianMs, 22500, 'the older fast requests are outside the sample')
     assert.equal(copy(view), '中位首字 23秒')
-    assert.equal(tooltipOf(view), '最近 10 次请求，中位首字 23秒')
+    assert.match(tooltipOf(view), /^最近 10 次请求，中位首字 23秒 · 测到首字 10\/10 · 可靠测速 \d+\/10$/)
 
     // Loading earlier history cannot move it: a full window already is the sample.
     for (let index = 0; index < 5; index += 1) {
@@ -1292,7 +1297,7 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
     assert.equal(textOf(collect(empty, node => node.props?.className === 'request-meter__empty')[0]), dictionary.panelEmpty)
     assert.ok(collect(empty, node => node.props?.label === dictionary.hintSummary.replace('{count}', '10').replace('{value}', `1.1${second}`)).length > 0)
     const populated = render({ ...summary, history: [
-      { firstMs: 800, totalMs: 5000, tokens: 200, at: now - 45 * 60000 },
+      { ...speedRow(800, 5000, 200), at: now - 45 * 60000 },
       { firstMs: null, totalMs: 2000, tokens: null, at: now - 2 * 3600000 },
     ] }, dictionary)
     assert.equal(panelOf(populated).props['aria-label'], dictionary.panelTitle.replace('{count}', '2'))
@@ -1306,6 +1311,63 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
       assert.equal(rowCells(live)[0][0], label, `${language} translates the ${phase} panel row`)
     }
     assert.ok(!/\{\w+\}/.test(textOf(populated)), `${language} leaves no unfilled placeholders`)
+  }
+}
+
+// ---- stage visibility, outcome details, speed confidence and sample counts ----
+{
+  const completed = { at: Date.now(), firstMs: 500, totalMs: 1500, tokens: 80, outcome: 'success',
+    retries: 0, errorKind: null, speed: { kind: 'valid', rate: 80, reason: null } }
+  const missing = reason => ({ kind: 'unavailable', rate: null, reason })
+  const base = { visible: true, firstMs: null, totalMs: null, stats: { count: 10, medianMs: 500 },
+    history: Array(10).fill(completed) }
+  assert.equal(dotOf(render({ ...base, phase: 'retry', totalMs: 1000, waitMs: 22000 })), RED)
+  assert.equal(dotOf(render({ ...base, phase: 'retry', totalMs: 22000, firstMs: 500 })), GREEN)
+  const samplesOf = ui => textOf(collect(panelOf(ui), node => node.props?.className === 'request-meter__samples')[0])
+  const details = ui => collect(panelOf(ui), node => node.props?.key === 'speed')
+  for (const language of ['zh', 'en']) {
+    const dict = runtimeDictionary[language]
+    const counts = (count, first, valid) => dict.samples.replaceAll('{count}', count).replace('{first}', first).replace('{valid}', valid)
+    for (const phase of ['tools', 'compaction', 'processing']) {
+      const noStart = render({ ...base, phase }, dict)
+      assert.equal(pillOf(noStart).props['aria-label'], dict[phase])
+      const active = render({ ...base, phase, totalMs: 22200 }, dict)
+      assert.ok(pillOf(active).props['aria-label'].includes(`22${dict.unitSecond}`))
+      assert.equal(dotOf(active), IDLE, 'tools and compaction are not latency samples')
+      assert.equal(rowCells(active).length, 10)
+      assert.equal(samplesOf(active), counts(10, 10, 10), 'non-model stages never displace historical rows')
+    }
+    const live = render({ ...base, phase: 'streaming', firstMs: 200, totalMs: 900 }, dict)
+    assert.equal(samplesOf(live), counts(9, 9, 9), 'an active request is not a tenth completed sample')
+    const history = [completed,
+      { ...completed, speed: { kind: 'uncertain', rate: 82.3, reason: 'short' } },
+      { ...completed, retries: 2, errorKind: 'network', speed: missing('retry') },
+      { ...completed, firstMs: null, outcome: 'failed', errorKind: 'timeout', speed: missing('incomplete') },
+      { ...completed, firstMs: null, outcome: 'cancelled', speed: missing('incomplete') },
+      { ...completed, outcome: 'interrupted', speed: missing('incomplete') },
+    ]
+    const view = render({ ...base, phase: 'summary', history, stats: { count: 6, medianMs: 500 } }, dict)
+    assert.equal(samplesOf(view), counts(6, 4, 1))
+    assert.ok(view.kids[1].kids[0].props.label.includes(counts(6, 4, 1)))
+    assert.deepEqual(rowCells(view).map(cells => cells[3]), ['80', '≈82', '—', '—', '—', '—'])
+    const titles = collect(panelOf(view), node => node.type === 'time').map(node => node.props.title)
+    assert.ok(titles[2].includes(dict.retries.replace('{count}', '2')) && !titles[2].includes(dict.failed))
+    assert.ok(titles[3].includes(dict.timeout) && titles[3].includes(dict.failed))
+    assert.ok(titles[4].includes(dict.cancelled) && titles[5].includes(dict.interrupted))
+    assert.equal(details(view)[1].props.title, dict.short)
+    assert.equal(details(view)[2].props.title, dict.speedRetry)
+    for (const { props } of details(view).slice(1)) {
+      assert.ok(props['aria-label'].includes(props.title))
+      assert.equal(props.tabIndex, undefined)
+    }
+    const sensitive = 'https://example.invalid/private'
+    const unavailable = render({ ...base, phase: 'unmeasured', stats: { count: 1, medianMs: null },
+      history: [{ ...history[3], errorKind: sensitive, speed: missing(sensitive) }] }, dict)
+    assert.equal(pillOf(unavailable).props['aria-label'], dict.unmeasured)
+    assert.equal(pillOf(unavailable).props.tabIndex, 0)
+    assert.equal(samplesOf(unavailable), counts(1, 0, 0))
+    assert.equal(rowCells(unavailable).length, 1)
+    assert.ok(!JSON.stringify(unavailable).includes(sensitive), 'unknown reasons stay out of labels and titles')
   }
 }
 

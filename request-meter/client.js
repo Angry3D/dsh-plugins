@@ -101,10 +101,27 @@ window.__ModuleLoader__.load({
       zh: {
         waiting: '请求中',
         retry: '重试中',
+        tools: '工具执行中',
+        compaction: '上下文压缩中',
+        processing: '处理中',
+        turnTime: '本轮 {time}',
+        unmeasured: '暂无首字',
+        failed: '失败',
+        cancelled: '已取消',
+        interrupted: '中断',
+        incomplete: '未完成',
+        retries: '重试×{count}',
+        timeout: '请求超时',
+        rateLimit: '请求限流',
+        network: '网络异常',
+        auth: '鉴权失败',
+        unavailable: '服务不可用',
+        unknownError: '原因未知',
         first: '首字',
         total: '总',
         median: '中位首字',
         hintSummary: '最近 {count} 次请求，中位首字 {value}',
+        samples: '测到首字 {first}/{count} · 可靠测速 {valid}/{count}',
         panelTitle: '最近 {count} 次请求',
         panelEmpty: '还没有完成的请求',
         live: '进行中',
@@ -119,7 +136,15 @@ window.__ModuleLoader__.load({
         unitSecond: '秒',
         unitMinute: '分',
         tpsUnknown: '—',
-        tpsHint: '—：缺少用量或有效生成时段，TPS 不可测',
+        tpsHint: '≈：速度仅供参考。—：无法可靠测速。悬停在读数上可查看原因。',
+        noUsage: '缺少有效输出用量',
+        noFirst: '未测到首字',
+        short: '生成时间较短',
+        burst: '输出集中到达',
+        unusual: '测速样本异常',
+        speedRetry: '请求发生过重试',
+        speedIncomplete: '请求未正常完成',
+        invalid: '缺少有效生成时段',
         displaySettings: '显示设置',
         positionLabel: '胶囊位置',
         composerPosition: '输入框下方',
@@ -139,10 +164,27 @@ window.__ModuleLoader__.load({
       en: {
         waiting: 'waiting',
         retry: 'retrying',
+        tools: 'running tools',
+        compaction: 'compacting context',
+        processing: 'processing',
+        turnTime: 'turn {time}',
+        unmeasured: 'no first chunk',
+        failed: 'failed',
+        cancelled: 'cancelled',
+        interrupted: 'interrupted',
+        incomplete: 'incomplete',
+        retries: 'retry ×{count}',
+        timeout: 'Request timed out',
+        rateLimit: 'Rate limited',
+        network: 'Network error',
+        auth: 'Authentication failed',
+        unavailable: 'Service unavailable',
+        unknownError: 'Unknown cause',
         first: 'first',
         total: 'total',
         median: 'median first',
         hintSummary: 'Last {count} requests, median first chunk {value}',
+        samples: 'First chunk {first}/{count} · Reliable TPS {valid}/{count}',
         panelTitle: 'Last {count} requests',
         panelEmpty: 'No completed requests yet',
         live: 'running',
@@ -153,7 +195,15 @@ window.__ModuleLoader__.load({
         unitSecond: 's',
         unitMinute: 'm',
         tpsUnknown: '—',
-        tpsHint: '—: missing usage or a usable generation window; TPS unavailable',
+        tpsHint: '≈: low confidence. —: no reliable speed. Hover over a reading for details.',
+        noUsage: 'No valid output token count',
+        noFirst: 'No first chunk recorded',
+        short: 'Short generation window',
+        burst: 'Output arrived in a burst',
+        unusual: 'Unusual speed sample',
+        speedRetry: 'Request was retried',
+        speedIncomplete: 'Request did not finish normally',
+        invalid: 'No valid generation window',
         displaySettings: 'Display settings',
         positionLabel: 'Capsule position',
         composerPosition: 'Below composer',
@@ -1133,8 +1183,45 @@ window.__ModuleLoader__.load({
 
     const twoDigits = part => String(part).padStart(2, '0')
 
+    // Display only known classifications. Provider messages can contain account
+    // details, URLs and secrets; neither visible copy nor accessibility text needs them.
+    function failureLabel(kind, t) {
+      switch (kind) {
+        case 'timeout': return t('timeout')
+        case 'rateLimit': return t('rateLimit')
+        case 'network': return t('network')
+        case 'auth': return t('auth')
+        case 'unavailable': return t('unavailable')
+        default: return t('unknownError')
+      }
+    }
+
+    function speedReason(reason, t) {
+      switch (reason) {
+        case 'noUsage': return t('noUsage')
+        case 'noFirst': return t('noFirst')
+        case 'short': return t('short')
+        case 'burst': return t('burst')
+        case 'unusual': return t('unusual')
+        case 'retry': return t('speedRetry')
+        case 'incomplete': return t('speedIncomplete')
+        default: return t('invalid')
+      }
+    }
+
+    function sampleSummary(history, limit, t) {
+      const count = Math.min(history.length, limit)
+      let first = 0, valid = 0
+      for (let i = 0; i < count; ++i) {
+        if (Number.isFinite(history[i].firstMs)) first++
+        if (history[i].speed?.kind === 'valid') valid++
+      }
+      return fill(t('samples'), { count, first, valid })
+    }
+
     /** Keep the column short, but distinguish identical ages by local completion time. */
-    function requestTime(at, now, t) {
+    function requestTime(item, now, t) {
+      const { at, outcome, retries, errorKind } = item
       const date = new Date(at)
       if (!Number.isFinite(date.getTime())) return '—'
       const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(twoDigits).join('-')
@@ -1150,8 +1237,15 @@ window.__ModuleLoader__.load({
       else if (hours < 24) label = fill(t('hoursAgo'), { count: hours })
       else if (days < 30) label = fill(t('daysAgo'), { count: days })
       else label = day
-      const exact = `${day} ${clock}`
-      return h('time', { dateTime: date.toISOString(), title: exact, 'aria-label': `${label} · ${exact}` }, label)
+      const status = outcome === 'failed' ? t('failed') : outcome === 'cancelled' ? t('cancelled')
+        : outcome === 'interrupted' ? t('interrupted') : outcome === 'unknown' ? t('incomplete') : null
+      const retry = Number.isSafeInteger(retries) && retries > 0 ? fill(t('retries'), { count: retries }) : null
+      const error = outcome === 'failed' ? failureLabel(errorKind, t) : null
+      const title = [`${day} ${clock}`, status, error, retry].filter(Boolean).join(' · ')
+      return h('time', { dateTime: date.toISOString(), title, 'aria-label': `${label} · ${title}` },
+        label,
+        status ? h('span', { className: outcome === 'failed' ? 'request-meter__failure' : 'request-meter__status' }, status) : null,
+        retry ? h('span', { className: 'request-meter__status' }, retry) : null)
     }
 
     /**
@@ -1171,6 +1265,9 @@ window.__ModuleLoader__.load({
       const retrying = phase === 'retry'
       const streaming = phase === 'streaming'
       const summary = phase === 'summary'
+      const unmeasured = phase === 'unmeasured'
+      const stage = phase === 'tools' ? t('tools') : phase === 'compaction' ? t('compaction')
+        : phase === 'processing' ? t('processing') : null
 
       const [open, setOpen] = React.useState(false)
       const [placement, setPlacement] = React.useState(null)
@@ -1178,6 +1275,7 @@ window.__ModuleLoader__.load({
       // the sentence goes under the dialog's rule, where there is room for it.
       const [positionFailure, setPositionFailure] = React.useState(null)
       const [positionPending, setPositionPending] = React.useState(false)
+      const [, refreshAge] = React.useState(0)
       // Always subscribed, because hooks cannot be conditional. Without a settings
       // provider the frozen NO_PREFERENCES snapshot reports "unavailable", which
       // is exactly what the switch should say when it has nothing to write to.
@@ -1195,6 +1293,28 @@ window.__ModuleLoader__.load({
       const panelId = React.useId()
 
       useDismissOnOutsidePointer(rootRef, panelRef, open && visible, setOpen)
+      // Idle summaries have no request ticker. Refresh their relative labels only
+      // while the history can actually be read, including after a hidden tab wakes.
+      const showAges = open && visible && history.length > 0
+      React.useEffect(() => {
+        if (!showAges) return undefined
+        let timer
+        const tick = () => refreshAge(value => value + 1)
+        const schedule = () => {
+          clearInterval(timer)
+          if (!document.hidden) timer = setInterval(tick, 60000)
+        }
+        const visibility = () => {
+          if (!document.hidden) tick()
+          schedule()
+        }
+        schedule()
+        document.addEventListener('visibilitychange', visibility)
+        return () => {
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', visibility)
+        }
+      }, [showAges])
       React.useEffect(() => {
         if (!open) return undefined
         const onKey = (event) => {
@@ -1236,7 +1356,8 @@ window.__ModuleLoader__.load({
       const medianText = summary && stats !== null
         ? formatDuration(stats.medianMs, t('unitSecond'), t('unitMinute'))
         : null
-      const dotMs = summary ? (stats === null ? null : stats.medianMs) : waiting || retrying ? totalMs : firstMs
+      const dotMs = stage || unmeasured ? null : summary ? stats?.medianMs
+        : waiting || retrying ? (firstMs ?? reading.waitMs ?? totalMs) : firstMs
 
       const segments = []
       const add = (text, color) => {
@@ -1244,7 +1365,15 @@ window.__ModuleLoader__.load({
         segments.push({ text, color })
       }
       const sep = () => { segments.push({ text: '·', sep: true }) }
-      if (waiting) {
+      if (stage) {
+        add(stage, COLOR_LABEL)
+        if (totalText !== null) {
+          if (phase === 'processing') sep()
+          add(` ${phase === 'processing' ? fill(t('turnTime'), { time: totalText }) : totalText}`, COLOR_VALUE)
+        }
+      } else if (unmeasured) {
+        add(t('unmeasured'), COLOR_LABEL)
+      } else if (waiting) {
         add(`${t('waiting')} `, COLOR_LABEL)
         add(totalText, figureColor(totalMs))
       } else if (retrying) {
@@ -1290,7 +1419,7 @@ window.__ModuleLoader__.load({
           height: DOT_SIZE,
           borderRadius: '50%',
           flexShrink: 0,
-          background: retrying ? COLOR_WARN : levelColor(dotMs),
+          background: levelColor(dotMs),
           transition: 'background 200ms ease',
         },
       })
@@ -1310,9 +1439,10 @@ window.__ModuleLoader__.load({
 
       // Only the idle summary explains itself on hover; during a request the pill
       // already says everything, and a tooltip would chase the ticking numbers.
-      const body = summary && medianText !== null
+      const body = summary || unmeasured
         ? h(Tooltip, {
-          label: fill(t('hintSummary'), { count: stats.count, value: medianText }),
+          label: [medianText === null ? null : fill(t('hintSummary'), { count: stats.count, value: medianText }),
+            history.length ? sampleSummary(history, HISTORY_LIMIT, t) : null].filter(Boolean).join(' · '),
           disabled: open,
         }, pill)
         : pill
@@ -1354,10 +1484,13 @@ window.__ModuleLoader__.load({
         ? '—'
         : formatDuration(value, LIST_SECOND, LIST_MINUTE))
 
-      const rowNode = (key, timeText, firstValue, totalValue, tokens, measured, totalColor, speed) => {
+      const rowNode = (key, timeText, firstValue, totalValue, speed, totalColor) => {
         // Never dropped silently: a request whose speed cannot be measured keeps
         // its cell and says so, and the heading's question mark explains the dash.
-        const rate = speed ? speed.rate : measured ? tokensPerSecond(firstValue, totalValue, tokens) : null
+        const unavailable = speed?.kind === 'unavailable'
+        const uncertain = speed?.kind === 'uncertain'
+        const reason = unavailable || uncertain ? speedReason(speed.reason, t) : undefined
+        const value = !speed ? '' : unavailable ? t('tpsUnknown') : `${uncertain ? '≈' : ''}${formatTps(speed.rate)}`
         // Five cells, one per column of the table grid — including the empty one
         // that opens the gap. Every row must feed the same five tracks, or the
         // heading's labels line up with their own widths instead of the values'.
@@ -1368,22 +1501,25 @@ window.__ModuleLoader__.load({
           h('span', { key: 'total', className: 'request-meter__cell', style: totalColor === undefined ? undefined : { color: totalColor } }, durationCell(totalValue)),
           h('span', {
             key: 'speed',
-            className: measured && rate === null ? 'request-meter__cell request-meter__unmeasured' : 'request-meter__cell',
-          }, measured ? (rate === null ? t('tpsUnknown') : (speed?.kind === 'uncertain' ? '≈' : '') + formatTps(rate)) : ''),
+            className: unavailable ? 'request-meter__cell request-meter__unmeasured' : 'request-meter__cell',
+            title: reason,
+            role: reason ? 'img' : undefined,
+            'aria-label': reason ? `${t('tpsHead')} ${value} · ${reason}` : undefined,
+          }, value),
         ])
       }
 
       const panelRows = []
       const liveRow = !summary && visible && (waiting || retrying || streaming)
-      if (liveRow) {
+      if (open && liveRow) {
         panelRows.push(waiting || retrying
           // The phase word takes the time column, so the elapsed figure keeps its
           // own column instead of being glued to the word.
-          ? rowNode('live', waiting ? t('waiting') : t('retry'), null, totalMs, null, false,
+          ? rowNode('live', waiting ? t('waiting') : t('retry'), null, totalMs, null,
             retrying ? COLOR_WARN : figureColor(totalMs))
-          : rowNode('live', t('live'), firstMs, totalMs, null, false))
+          : rowNode('live', t('live'), firstMs, totalMs, null))
       }
-      const now = new Date(Date.now())
+      const now = open ? new Date(Date.now()) : null
       // The dialog promises ten rows, so it keeps exactly ten of them: the row
       // still in flight is one of the ten, not an eleventh stacked on top. A
       // request starting or ending then swaps which row is on top without
@@ -1393,7 +1529,7 @@ window.__ModuleLoader__.load({
       const historyShown = liveRow ? HISTORY_LIMIT - 1 : HISTORY_LIMIT
       for (let index = 0; open && index < history.length && index < historyShown; index += 1) {
         const item = history[index]
-        panelRows.push(rowNode(`row-${index}`, requestTime(item.at, now, t), item.firstMs, item.totalMs, item.tokens, true, undefined, item.speed))
+        panelRows.push(rowNode(`row-${index}`, requestTime(item, now, t), item.firstMs, item.totalMs, item.speed ?? unavailable('invalid')))
       }
 
       const panelPlacement = () => {
@@ -1504,6 +1640,8 @@ window.__ModuleLoader__.load({
             ]),
           ]),
           h('div', { key: 'rule', className: 'request-meter__titleRule', 'aria-hidden': true }),
+          history.length ? h('div', { key: 'samples', className: 'request-meter__samples' },
+            sampleSummary(history, historyShown, t)) : null,
           // Only a refused save has anything to say. Nothing is reserved for it:
           // the row appears with the error and leaves with it.
           positionFailure === null ? null : h('div', {
@@ -1565,10 +1703,9 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
   cursor: pointer;
 }
-.request-meter__label { min-width: 0; overflow: visible; }
-.request-meter__anchor--header .request-meter__pill { min-width: 0; max-width: 100%; }
-.request-meter__anchor--header .request-meter__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.request-meter__anchor--header .request-meter__tipAnchor { min-width: 0; max-width: 100%; }
+.request-meter__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.request-meter__anchor .request-meter__pill,
+.request-meter__anchor .request-meter__tipAnchor { min-width: 0; max-width: 100%; }
 .request-meter__sep { color: var(--dsw-alias-separator-primary); margin: 0 6px; }
 @media (hover: hover) {
   .request-meter__pill:hover { background: var(--dsw-alias-interactive-bg-hover); }
@@ -1658,17 +1795,29 @@ window.__ModuleLoader__.load({
 .request-meter__hint:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; border-radius: var(--dsw-radius-sm); }
 .request-meter__unmeasured { color: var(--dsw-alias-label-tertiary); }
 .request-meter__titleRule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.request-meter__samples { color: var(--dsw-alias-label-tertiary); margin-bottom: 7px; overflow-wrap: anywhere; }
+.request-meter__time time { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; column-gap: 5px; white-space: nowrap; }
+.request-meter__status { color: var(--dsw-alias-label-secondary); }
+.request-meter__failure { color: var(--dsw-alias-state-error-primary); }
+.request-meter__cell[title], .request-meter__time time { cursor: help; }
 /* One grid, five tracks: the time, the flexible gap, then the three figures.
    Every cell of every row — and of the heading — is an item of this single grid,
    which is the only way the heading's labels can sit over the values' columns:
    per-row grids would each size their own tracks and align only at the edges. */
 .request-meter__table {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
+  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr) max-content max-content max-content;
   align-items: baseline;
   gap: 7px 12px;
+  /* Status labels can wrap below the timestamp. Only very narrow viewports or
+     unusually long durations need to scroll; never clip the speed column. */
+  overflow-x: auto;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 380px) {
+  .request-meter__panel { padding: 12px; }
+  .request-meter__table { column-gap: 6px; }
 }
 /* Rows are grid passthroughs so their cells land on those shared tracks. */
 .request-meter__head,
