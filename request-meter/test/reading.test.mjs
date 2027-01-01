@@ -1325,11 +1325,12 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
     history: Array(10).fill(completed) }
   assert.equal(dotOf(render({ ...base, phase: 'retry', totalMs: 1000, waitMs: 22000 })), RED)
   assert.equal(dotOf(render({ ...base, phase: 'retry', totalMs: 22000, firstMs: 500 })), GREEN)
-  const samplesOf = ui => textOf(collect(panelOf(ui), node => node.props?.className === 'request-meter__samples')[0])
   const details = ui => collect(panelOf(ui), node => node.props?.key === 'speed')
   for (const language of ['zh', 'en']) {
     const dict = runtimeDictionary[language]
     const counts = (count, first, valid) => dict.samples.replaceAll('{count}', count).replace('{first}', first).replace('{valid}', valid)
+    const noSampleLine = ui => assert.ok(!textOf(panelOf(ui)).includes(dict.samples.split('{first}')[0]),
+      'sample counts belong in the idle tooltip, not the panel')
     for (const phase of ['tools', 'compaction', 'processing']) {
       const noStart = render({ ...base, phase }, dict)
       assert.equal(pillOf(noStart).props['aria-label'], dict[phase])
@@ -1341,10 +1342,11 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
       assert.ok(textOf(panelOf(noRows)).includes(dict[phase]))
       assert.equal(dotOf(active), IDLE, 'tools and compaction are not latency samples')
       assert.equal(rowCells(active).length, 10)
-      assert.equal(samplesOf(active), counts(10, 10, 10), 'non-model stages never displace historical rows')
+      noSampleLine(active)
     }
     const live = render({ ...base, phase: 'streaming', firstMs: 200, totalMs: 900 }, dict)
-    assert.equal(samplesOf(live), counts(9, 9, 9), 'an active request is not a tenth completed sample')
+    noSampleLine(live)
+    assert.equal(rowCells(live).length, 10)
     const history = [completed,
       { ...completed, speed: { kind: 'uncertain', rate: 82.3, reason: 'short' } },
       { ...completed, retries: 2, errorKind: 'network', speed: missing('retry') },
@@ -1353,7 +1355,7 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
       { ...completed, outcome: 'interrupted', speed: missing('incomplete') },
     ]
     const view = render({ ...base, phase: 'summary', history, stats: { count: 6, medianMs: 500 } }, dict)
-    assert.equal(samplesOf(view), counts(6, 4, 1))
+    noSampleLine(view)
     assert.ok(view.kids[1].kids[0].props.label.includes(counts(6, 4, 1)))
     assert.deepEqual(rowCells(view).map(cells => cells[3]), ['80', '≈82', '—', '—', '—', '—'])
     const titles = collect(panelOf(view), node => node.type === 'time').map(node => node.props.title)
@@ -1371,7 +1373,8 @@ for (const [first, colour] of [[9999, GREEN], [10000, AMBER], [19999, AMBER], [2
       history: [{ ...history[3], errorKind: sensitive, speed: missing(sensitive) }] }, dict)
     assert.equal(pillOf(unavailable).props['aria-label'], dict.unmeasured)
     assert.equal(pillOf(unavailable).props.tabIndex, 0)
-    assert.equal(samplesOf(unavailable), counts(1, 0, 0))
+    noSampleLine(unavailable)
+    assert.equal(unavailable.kids[1].kids[0].props.label, counts(1, 0, 0))
     assert.equal(rowCells(unavailable).length, 1)
     assert.ok(!JSON.stringify(unavailable).includes(sensitive), 'unknown reasons stay out of labels and titles')
   }

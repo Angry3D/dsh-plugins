@@ -1,6 +1,6 @@
 ![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](preview.png)
 
-The pill below the composer tells you what you're waiting for and how long it's taking. Click it or press Enter while it has focus to open recent requests. Press Esc to close. The image shows the earlier panel; 0.4.0 adds outcomes, sample counts and speed indicators.
+The pill below the composer tells you what you're waiting for and how long it's taking. Click it or press Enter while it has focus to open recent requests. Press Esc to close. The image shows an earlier panel. The current panel also shows outcomes and speed indicators. Sample counts appear only in the idle pill's tooltip.
 
 ## What it shows
 
@@ -14,7 +14,7 @@ The pill below the composer tells you what you're waiting for and how long it's 
 | The session is idle | `median first` over the last ten ended requests. If none has a first chunk, `no first chunk` still opens the history |
 | Nothing measured yet | below-composer mode hides the pill but reserves its existing space; header mode renders nothing and leaves no blank space |
 
-The panel holds ten rows. A waiting, streaming or retrying request takes the first row. Tools, compaction and processing take none. `Ended: first chunk 7/9 · reliable TPS 5/9` means that seven of the nine ended requests on screen had a first chunk and five passed the speed checks. A request in flight is not in the denominator.
+The panel holds ten rows. A waiting, streaming or retrying request takes the first row. Tools, compaction and processing take none. Hover over the idle pill to see how many of the last ten ended requests had a first chunk and how many passed the speed checks.
 
 The time column marks failed, cancelled, interrupted or incomplete requests and retry counts. A successful retry is not a failure. Hover for the local completion time and a failure category such as a timeout or rate limit, never the raw upstream error. After 24 hours the column shows whole days; after 30 days it shows the local date.
 
@@ -40,7 +40,7 @@ TPS is the final message's output token count divided by generation time in seco
 
 Hover over `≈` or `—` for the reason. For example, a first chunk at 851 ms and an end at 949 ms both display as `0.9s`. Ten tokens spread across those 98 ms give `≈102`; all ten arriving at once give `—`.
 
-### How 0.4.0 rates a sample
+### How the meter rates a sample
 
 These are display heuristics, not limits on model performance. A reason to withhold a speed takes precedence over low confidence.
 

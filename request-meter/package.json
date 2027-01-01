@@ -1,8 +1,8 @@
 {
   "name": "@relaxcoder/dsh-request-meter",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
-  "description": "Shows request latency, retries, tools and context compaction in DeepSeek Harness. Open the pill for recent requests and confidence-rated output speeds.",
+  "description": "Follow the AI’s progress in real time. Click the timer to compare wait times, response speeds and retries across your last 10 requests.",
   "license": "MIT",
   "homepage": "https://github.com/Angry3D/dsh-plugins/tree/main/request-meter",
   "repository": {

@@ -1644,8 +1644,6 @@ window.__ModuleLoader__.load({
           ]),
           h('div', { key: 'rule', className: 'request-meter__titleRule', 'aria-hidden': true }),
           stage ? h('div', { key: 'stage', className: 'request-meter__stage' }, plain) : null,
-          history.length ? h('div', { key: 'samples', className: 'request-meter__samples' },
-            sampleSummary(history, historyShown, t)) : null,
           // Only a refused save has anything to say. Nothing is reserved for it:
           // the row appears with the error and leaves with it.
           positionFailure === null ? null : h('div', {
@@ -1800,7 +1798,6 @@ window.__ModuleLoader__.load({
 .request-meter__unmeasured { color: var(--dsw-alias-label-tertiary); }
 .request-meter__titleRule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .request-meter__stage { margin-bottom: 7px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.request-meter__samples { color: var(--dsw-alias-label-tertiary); margin-bottom: 7px; overflow-wrap: anywhere; }
 .request-meter__time time { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; column-gap: 5px; white-space: nowrap; }
 .request-meter__status { color: var(--dsw-alias-label-secondary); }
 .request-meter__failure { color: var(--dsw-alias-state-error-primary); }

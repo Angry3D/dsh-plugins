@@ -6,12 +6,12 @@ One pill below the composer or at the right of the DeepSeek Harness conversation
 
 ![The panel of recent requests: a coloured first-chunk column, total time, and output speed with a dash where speed could not be measured](https://raw.githubusercontent.com/Angry3D/dsh-plugins/main/request-meter/docs/preview.png)
 
-The image shows the earlier panel. **0.4.0** adds outcomes, sample counts and speed indicators:
+The image shows an earlier panel. **0.4.1** removes the sample count row at the top without changing how first-chunk latency or TPS is calculated.
 
 - **During a request**, see the wait, then first-chunk latency alongside the running total. The retry clock starts at the first retry in a continuous wait.
 - **Tools and compaction** have their own clocks and take no request rows. Between steps the pill reads “processing”.
-- **When idle**, see the median first-chunk latency over the last ten ended requests. If none has a first chunk, “no first chunk” still opens the history.
-- **Click to expand** for failures, cancellations, interruptions, retries and sample counts. Plain TPS values passed the checks, `≈` means low confidence and `—` means no reliable speed. Hover for the reason.
+- **When idle**, see the median first-chunk latency over the last ten ended requests. Hover over the pill for sample counts. If none has a first chunk, “no first chunk” still opens the history.
+- **Click to expand** for failures, cancellations, interruptions and retries. Plain TPS values passed the checks, `≈` means low confidence and `—` means no reliable speed. Hover for the reason.
 
 The meter uses the session events DSH has already loaded. It makes no extra requests and stores no readings on disk.
 

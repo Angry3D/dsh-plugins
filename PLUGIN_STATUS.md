@@ -6,7 +6,7 @@
 
 | 目录 | 包名 | 仓库版本 | private | 发布渠道 | npm 已发布 | 市场已收录 | 建议启用 | 风险 |
 |---|---|---|---|---|---|---|---|---|
-| `request-meter` | `@relaxcoder/dsh-request-meter` | 0.4.0 | 否 | GitHub + npm | 是 | 是 | 常开 | 低：读数、显示偏好 |
+| `request-meter` | `@relaxcoder/dsh-request-meter` | 0.4.1 | 否 | GitHub + npm | 是 | 是 | 常开 | 低：读数、显示偏好 |
 | `session-manager` | `@local/dsh-session-manager` | 0.2.1 | 是 | 仅 GitHub | 否 | 否 | 常开 | 高：会话永久删除 |
 | `trellis-workflow-state` | `@local/dsh-trellis-workflow-state` | 0.2.0 | 是 | 仅 GitHub | 否 | 否 | 常开 | 中：上下文、任务派发 |
 | `mastergo-mcp` | `@local/mastergo-mcp` | 0.1.3 | 是 | 仅 GitHub | 否 | 否 | 按需 | 中：凭据、网络、全局开关 |

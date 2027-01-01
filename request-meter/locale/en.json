@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Request readings",
-    "description": "One pill below the composer shows first-chunk latency, total time, retries, tools and context compaction. When idle it shows the median first-chunk latency of the last ten ended requests, skipping missing values. Click for outcomes, retries and sample counts, even when it reads “no first chunk”. For output speed (TPS), ≈ means low confidence and — means no reliable reading. Hover for the reason. Use the arrow in the panel header to move the pill, or open Plugin management → Request readings details → Display settings → Capsule position, choose Below composer or Conversation header right and click Save. Sessions in this profile share the position by default. Only one pill is shown. Embedded views without a header slot do not fall back to the composer. Readings are rebuilt in memory from loaded session events, with no extra model calls, session-log writes or uploads. Disabling the plugin removes the pill.",
+    "description": "Follow the AI’s progress in real time. Click the timer to compare wait times, response speeds and retries across your last 10 requests.",
     "detail": "docs/DETAIL.en.md"
   }
 }
